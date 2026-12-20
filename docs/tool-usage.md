@@ -27,14 +27,16 @@ and ran the checks before committing.
 
 | Date | Tirion session | Model | Mode | What it built |
 |---|---|---|---|---|
+| 2026-12-20 | `sess_743785de08b18d83`, `sess_702579ff84502b2e`, `sess_8f90dee6bf111782` | claude-opus-5-5 (Claude plan) | build, headless, two in parallel on separate files | Fixes from a pre-night review (see [Review before the night](#review-before-the-night)). Crew: network calls retried 3 times, a failed step ends the upgrade once as `failed` instead of wedging it every cycle, SonarQube fix loop waits for the analysis of the pushed commit and stops when Tirion changes nothing, a Claude usage limit makes the crew wait instead of giving packages up, whole process groups killed on timeouts, leftover child processes killed after a crash or the drill, stale `.git/index.lock` removed, `report` needs a run id, sample-app tests run on Node 22+. Report: drills and real crashes counted apart, an Interruptions section, a timeline that never drops incidents, problem PRs first, repeats grouped, local time zone. README corrections. 49 of 49 crew tests. About $9.84 together. |
 | 2026-12-20 | `sess_98df54362117e279` | claude-opus-5-5 (Claude plan) | build, headless | Commit `391b743`: the root README (what the agents do, how to run them, other AI tools). The private hackathon notes moved to the git-ignored `docs/hackathon-notes.md`. 1 min 38 s, about $0.84. |
 | 2026-12-20 | `sess_353b75893c0434bf` | claude-opus-5-5 (Claude plan) | build, headless | Commit `18bad5b`: the crew made ready for the overnight run. The clone's `origin` follows `NIGHTSHIFT_REPO_URL`; richer per-upgrade facts; the morning report rewritten (needs you, numbers, upgrade table, what broke and how it was fixed, the night hour by hour); `scripts/night.sh` supervisor (keep awake, restarts, pull-the-plug drill, tested with a fake crew); unused `omega init` scaffold removed; full `app/.env.example`. `tsc` and 25 of 25 tests passed. 10 min, about $3.76. |
-| 2026-12-20 | `sess_dd61c1638f8f1658`, `sess_d7df223bed4d2a5a` | claude-opus-5-5 (Claude plan) | build, headless | Commit `c629116`: `sample-app/` grown into `remindme`, 8 modules and 23 old pinned dependencies, 60 tests, each dependency covered by a test that fails if its API changes. Checked with `analyze_code_snippet` through the SonarQube MCP Server (0 issues). The first session wrote the code but had no network for `npm install`; the second installed the packages (`--allow-network=registry.npmjs.org`) and ran the tests (60 of 60 on the first try). About $1.84 together. An earlier attempt, `sess_fbe84c876c5361e1`, stopped during `npm install` with no files changed. |
+| 2026-12-20 | `sess_dd61c1638f8f1658`, `sess_d7df223bed4d2a5a` | claude-opus-5-5 (Claude plan) | build, headless | Commit `c629116`: `sample-app/` grown into `remindme`, 9 modules and 23 old pinned dependencies, 60 tests, each dependency covered by a test that fails if its API changes. Checked with `analyze_code_snippet` through the SonarQube MCP Server (0 issues). The first session wrote the code but had no network for `npm install`; the second installed the packages (`--allow-network=registry.npmjs.org`) and ran the tests (60 of 60 on the first try). About $1.84 together. An earlier attempt, `sess_fbe84c876c5361e1`, stopped during `npm install` with no files changed. |
 | 2026-12-20 | `sess_089283fea62ebb95` | claude-opus-5-5 (Claude plan) | build | Commit `27ed95d`: fixed the 2 SonarQube issues found through the SonarQube MCP Server (see [SonarQube issues found and fixed](#sonarqube-issues-found-and-fixed)). 156 events, about $0.71 (Tirion's estimate). |
 | 2026-12-20 | `sess_c4a6122a486315c8` | claude-opus-5-5 (Claude plan, through Tirion's `claude-plan` provider) | build | Commits `d927794` (crew: scout, upgrader, Tirion worker, verifier, reporter, Omega durable pipeline, SonarQube client, tests, sample app) and `5ae08ba` (log why Tirion failed, short test-failure summaries). 984 events, 120 model calls, about $6.08 (Tirion's estimate). Ran `tsc --noEmit` and `npm test` itself to check its work. |
 
-Screenshots of these sessions are in the submission notes (Tirion v0.5.0,
-the `nightshift` workspace, the end-of-turn summary).
+Screenshots and screen recordings of these sessions are kept by the author
+for the video (Tirion v0.5.0, the `nightshift` workspace, the end-of-turn
+summary); `tirion sessions show <id>` prints any of them again.
 
 To list sessions again: `tirion sessions list`, then
 `tirion sessions show <id>`. For the submission, an HTML export is possible
@@ -66,15 +68,16 @@ the crew never used were removed on 2026-12-20 (commit `18bad5b`).
 
 Four Omega agents, each an `AgentSpec` run by `OmegaRuntime`:
 
-| Agent | Job | Hands work to |
+| Agent | Job | Next in the pipeline |
 |---|---|---|
 | Scout | Finds outdated packages (`npm outdated`), orders them safest first, writes risk notes | Upgrader |
-| Upgrader | Makes a branch, bumps the package, runs tests, writes the PR description | Tirion (when tests break), then Verifier |
-| Verifier | Checks tests and the SonarQube gate, writes the verdict, sends SonarQube issues back to Tirion | Reporter |
+| Upgrader | Makes a branch, bumps the package, runs tests, opens the pull request and writes its description | Tirion (when tests break), then Verifier |
+| Verifier | Waits for SonarQube's analysis of the pull request, reads the gate, writes the verdict, sends SonarQube issues back to Tirion | Reporter |
 | Reporter | Writes the morning report from the event log | — |
 
-Decisions that must be trusted (what to upgrade, did tests pass, did the gate
-pass, merge or not) are made in code. The agents write the judgement and the
+The order of the work is fixed in code (`app/src/pipeline.ts`), and so are the
+decisions that must be trusted (what to upgrade, did tests pass, did the gate
+pass, merge or not). The agents write the judgement and the
 text around those decisions.
 
 ### Crash-safe steps (the pull-the-plug test)
@@ -183,13 +186,26 @@ What the code does (`app/src/sonar.ts`, `app/src/pipeline.ts`):
   `NIGHTSHIFT_AUTO_MERGE=1`. With no `SONAR_TOKEN`, the crew never claims the
   gate passed.
 
+## Review before the night
+
+On 2026-12-20, before the overnight run, Claude Code ran four read-only
+review agents in parallel: one looked for ways the 6.5-hour run could break,
+one tried all 23 upgrades in a throwaway copy (15 pass as they are, 8 majors
+break and each has a code-only fix), one rendered morning reports from real
+and made-up nights, and one checked the docs against the code and the rules.
+Claude Code checked their main findings itself (for example, it reproduced
+the "failed step cannot run again" journal error), then wrote the fixes as
+prompts for Tirion (sessions above). The worst finding: one network error in
+a step would have blocked that package and taken its slot in every later
+round. Doc overclaims they found were corrected in `docs/`.
+
 ## Working together
 
 | Level | Requirement | Status |
 |---|---|---|
 | Good | Built with Tirion, runs on Omega | Done |
 | Better | Omega agents read SonarQube results and act on them | Done. Shown on a real pull request in `trial-3` (#1): the Verifier waited for SonarQube's analysis of the PR, read the gate (OK) and wrote its verdict as a PR comment |
-| Best | Every code change goes through Tirion; nothing merges until SonarQube passes | Done in code and shown in trials: the crew never edits code itself (Tirion fixed chalk 6 and date-fns 4 in `trial-2`), and PR #1 was left for a human after the gate passed (auto-merge off). The overnight run shows it at scale |
+| Best | Every code change goes through Tirion; nothing merges until SonarQube passes | Done in code. Shown in pieces so far: the crew never edits code itself, Tirion fixed chalk 6 and date-fns 4 locally (`trial-2`, publishing off, no gate), and PR #1 passed the gate with no code fix needed (`trial-3`). A pull request with both a Tirion fix and a passing gate is still to show (the overnight run). The SonarQube-failure → Tirion path has only run against test fakes |
 
 ## Trust
 
@@ -198,11 +214,14 @@ Why a team could leave it running:
 - Fixes must pass the project's own tests. Tirion is told not to roll back,
   skip or weaken tests.
 - Nothing merges without a passing SonarQube gate, and auto-merge is off by
-  default. With `NIGHTSHIFT_PUBLISH=0`, nothing leaves the machine.
+  default. With `NIGHTSHIFT_PUBLISH=0`, no branch or pull request is pushed.
 - The morning report is written from the event log only, and lists crashes,
   restarts, failures and skipped packages.
 
 ## Trial runs
+
+The trial logs are kept locally (`.work/`, git-ignored), not in the repo; the
+real overnight run is committed in `runs/`.
 
 | Date | Run | Model | Result |
 |---|---|---|---|
@@ -223,10 +242,14 @@ The rules ask for these to be listed in the README (it has the same list).
   - set up SonarQube Cloud with the user, and the SonarQube MCP Server for
     Tirion (`tirion-settings.toml` through `tirion mcp add`);
   - cut the screen recordings into clips for the video;
+  - ran four read-only review agents before the night and turned their
+    findings into Tirion prompts;
   - wrote `docs/tool-usage.md` and `docs/submission.md`.
 - Code that Claude Code wrote directly, not through Tirion:
   - `app/src/tirion-model.ts` and `app/test/tirion-model.test.ts` (the first
     version; Tirion later added `--reasoning-effort low`);
+  - the wiring of the `tirion` model into `app/src/crew.ts` and `app/src/main.ts`
+    (`crewFor`);
   - the Reporter fix that keeps "tests passed" and "SonarQube gate" apart
     (`testsPassed` in `app/src/pipeline.ts`, `reporterBrief` and `testsText`
     in `app/src/report.ts`, the Reporter instruction in `app/src/crew.ts`,
@@ -242,7 +265,7 @@ README was written by Tirion.
 ## Not done yet
 
 - The real 6+ hour run, saved in `runs/` (planned for the night of
-  2026-12-20, with the pull-the-plug drill after 150 minutes).
+  2026-12-20, with the pull-the-plug drill after 140 minutes, off a 30-minute cycle boundary so it lands mid-work).
 - A live pull-the-plug, recorded for the video.
 
 ## Evidence to show

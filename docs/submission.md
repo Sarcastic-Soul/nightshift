@@ -8,12 +8,12 @@ from and its status. Submissions close **Wed, Dec 23, 2026, 11:59 PM IST**.
 | Field | Required | What it needs | Source / plan | Status |
 |---|---|---|---|---|
 | Project title | yes | Name the project is listed under | **Night Shift** (suggested: "Night Shift: dependency upgrades that fix their own breakage") | draft below |
-| Demo video | yes | 3 min or less, YouTube or Loom, public or unlisted. Must show **Tirion building the project**, **the agents at work**, and **the pull-the-plug test** | Clips in `~/Videos/Screencasts/nightshift-clips/` (Tirion + SonarQube fix, gate passing). Still to film: agents at work (the run's `night.log`, a crew pull request with the verifier's comment), pull-the-plug (live, `kill -9` then restart and "resuming at step N of 6"; the night run also has a drill at 150 min) | partly filmed |
+| Demo video | yes | 3 min or less, YouTube or Loom, public or unlisted. Must show **Tirion building the project**, **the agents at work**, and **the pull-the-plug test** | Clips in `~/Videos/Screencasts/nightshift-clips/` (Tirion + SonarQube fix, gate passing). Still to film: agents at work (the run's `night.log`, a crew pull request with the verifier's comment), pull-the-plug (live, `kill -9` then restart and "resuming at step N of 6"; the night run also has a drill at 140 min) | partly filmed |
 | GitHub repository | yes | Public, started during the hackathon. README explains what the agents do and how to run them, and lists AI tools used besides Tirion | https://github.com/Sarcastic-Soul/nightshift (public). README written by Tirion (`391b743`), Claude Code listed | done |
 | SonarQube Cloud project | yes | Gate passing on `main` | https://sonarcloud.io/project/overview?id=Sarcastic-Soul_nightshift (gate Passed on 2026-12-20) | done, keep it green |
 | Run log | yes | Link to the log in `runs/`. At least 6 hours unattended during the hackathon, with timestamps | `https://github.com/Sarcastic-Soul/nightshift/blob/main/runs/<run>/night.log` (run id looks like `night-2026-12-20-HH-MM`; also `supervisor.log`) | after the night |
 | What chore do your agents take care of, and how do they work? | yes | Which agents, how they hand off, how they use Tirion and SonarQube, how they resume after the plug is pulled | See [draft answers](#draft-answers) | drafted; add the night's numbers |
-| How far did you take Tirion, Omega and SonarQube? | yes | One choice: Good / Better / Best | Aim: **Best** ("Omega agents hand every code change to Tirion, and nothing merges until SonarQube passes it"). Only claim it once a real run shows a PR going through Tirion and the SonarQube gate | Best shown on a real PR (#1, 2026-12-20): see draft |
+| How far did you take Tirion, Omega and SonarQube? | yes | One choice: Good / Better / Best | Aim: **Best** ("Omega agents hand every code change to Tirion, and nothing merges until SonarQube passes it"). Claim it only once the night run shows a pull request that Tirion fixed and that passed the gate | Best in code; PR #1 (trial) was a clean bump with no Tirion fix; the night run must show a Tirion-fixed PR with a passing gate |
 
 ## Part 3: the morning report
 
@@ -32,7 +32,7 @@ from and its status. Submissions close **Wed, Dec 23, 2026, 11:59 PM IST**.
 
 | Field | Notes |
 |---|---|
-| Links to social media posts (up to 10) | Post on **both** X and LinkedIn, say it's for the Night Shift hackathon, tag Sonar (@SonarSource), Future AGI (@FutureAGI_), WeMakeDevs (@WeMakeDevs). Must be live before submissions close. Keychron keyboard draw |
+| Links to social media posts (up to 10) | Post on **both** X and LinkedIn, say it's for the Night Shift hackathon, tag Sonar (@SonarSource), Future AGI (@FutureAGI_), WeMakeDevs (@WeMakeDevs) on X, and the Sonar, Future AGI and WeMakeDevs company pages on LinkedIn. Must be live before submissions close. Keychron keyboard draw |
 
 ## Before submitting
 
@@ -43,10 +43,12 @@ from and its status. Submissions close **Wed, Dec 23, 2026, 11:59 PM IST**.
 - [ ] Video cut to 3 minutes or less, uploaded public or unlisted
 - [ ] Answers written; "how far" answer matches what the run shows
 - [ ] Optional: X and LinkedIn posts live
+- [ ] Optional: star https://github.com/future-agi/omega before Dec 23 (prize draw in the rules)
+- [ ] Quality gate is still the default "Sonar way", unchanged (the rules ask for the event's gate, unchanged)
 
 ## Draft answers
 
-Fill the `<...>` gaps from the morning report. Plain text, ready to paste.
+Fill the `<...>` gaps from the morning report, and drop or change any sentence the night does not back up. Plain text, ready to paste.
 
 ### Project title
 
@@ -56,17 +58,17 @@ Night Shift
 
 Night Shift keeps a Node.js project's dependencies up to date overnight, including the upgrades that break the code. Dependabot and Renovate open a pull request and stop when the tests go red; Night Shift fixes the break.
 
-Four Omega agents (Scout, Upgrader, Verifier, Reporter) and Tirion work as a crew. Every 30 minutes the Scout runs npm outdated, orders the upgrades safest first and writes a risk note for each. The Upgrader makes a branch, bumps the package and runs the tests. If they fail, it hands the failure to headless Tirion, which changes the application code until the tests pass. Tirion may not roll the package back or touch the tests, and a guard throws away any fix that does. The Verifier opens the pull request, waits for SonarQube Cloud to analyse it, and reads the quality gate. If the gate fails, the SonarQube issues go back to Tirion. Nothing merges unless the gate passes. The Reporter writes the morning report from the event log.
+Four Omega agents (Scout, Upgrader, Verifier, Reporter) and Tirion work as a crew. The order of the work is fixed in code, and each agent writes the text for its step. Every 30 minutes the Scout runs npm outdated, orders the upgrades safest first and writes a risk note for each. The Upgrader makes a branch, bumps the package and runs the tests. If they fail, it hands the failure to headless Tirion, which changes the application code until the tests pass. Tirion's prompt forbids rolling the package back and skipping or weakening tests, and a guard throws away any fix that rolls the package back or deletes files. The Upgrader then pushes the branch and opens the pull request, and the Verifier waits for SonarQube Cloud to analyse it and reads the quality gate. If the gate fails, the SonarQube issues go back to Tirion. Nothing merges unless the gate passes. The Reporter writes the morning report from the event log.
 
-Every step is an Omega durable task, written to a journal when it starts and when it ends. When the plug is pulled, the crew restarts, picks the same run back up and logs "resuming at step N of 6" without redoing finished steps. A supervisor script keeps the laptop awake, restarts the crew after a crash, and pulled the plug on purpose once during the night to prove it.
+Every step is an Omega durable task, written to a journal when it starts and when it ends. When the plug is pulled, the crew restarts, picks the same run back up and logs "resuming at step N of 6" without redoing finished steps. A supervisor script keeps the laptop awake, restarts the crew after a crash<, and pulled the plug on purpose once during the night to prove it: keep only if the drill shows in the report>.
 
 The agents run on headless Tirion as their model (our own Omega model provider), so the whole crew runs on a Claude plan with no model API key. Tirion also built the project: the crew, the sample app, the README and the SonarQube fixes, which it found through the SonarQube MCP Server.
 
-In the night of <date> the crew ran <hours> hours unattended, looked at <n> upgrades in a 23-dependency sample app, Tirion fixed <n> breaking upgrades, <n> pull requests passed the SonarQube gate, and it survived <n> crash(es).
+In the night of <date> the crew ran <hours> hours unattended, looked at <n> upgrades in a 23-dependency sample app, Tirion fixed <n> breaking upgrades, <n> pull requests passed the SonarQube gate, and it restarted <n> time(s), one of them our deliberate pull-the-plug drill.
 
 ### How far did you take Tirion, Omega and SonarQube?
 
-Best. Every code change goes through Tirion: the crew itself only bumps versions, runs checks and opens pull requests, and Tirion makes every code fix, both for broken tests and for failed SonarQube gates. Nothing merges until the SonarQube Cloud gate passes on the pull request (example: pull request #1, gate passed, verifier verdict as a comment).
+Best. Every code change goes through Tirion: the crew itself only bumps versions, runs checks and opens pull requests, and Tirion makes every code fix, both for broken tests and for failed SonarQube gates. Nothing merges until the SonarQube Cloud gate passes on the pull request (example: <pull request from the night where Tirion fixed the code and the gate passed>).
 
 ### Feedback: Tirion
 
