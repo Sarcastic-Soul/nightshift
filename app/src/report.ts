@@ -302,7 +302,9 @@ function packageErrorsOf(events: readonly NightEvent[], results: ReadonlyMap<str
 function packageKeyOf(event: NightEvent): string | undefined {
   const key = event.data?.key;
   if (typeof key === "string") return key;
-  return /^(\S+@\S+) stopped on an error/.exec(event.message)?.[1];
+  // Same as /^(\S+@\S+) stopped/ without the backtracking: a token with an "@" that is neither first nor last.
+  const token = /^(\S+) stopped on an error/.exec(event.message)?.[1];
+  return token?.slice(1, -1).includes("@") ? token : undefined;
 }
 
 function gateFailuresOf(events: readonly NightEvent[]): { pr: number; conditions: string }[] {

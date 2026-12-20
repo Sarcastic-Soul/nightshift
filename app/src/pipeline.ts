@@ -712,8 +712,8 @@ function summarize(candidate: UpgradeCandidate, receipt: OmegaDurableTaskEpochRe
   };
 }
 
-function failedVerify(verdict: string, progress: SonarProgress = { attempts: 0, files: [] }): VerifyResult {
-  return { outcome: "failed", gate: "not recorded", sonarFixAttempts: progress.attempts, sonarChangedFiles: progress.files, verdict };
+function failedVerify(verdict: string, { attempts = 0, files = [] }: Partial<SonarProgress> = {}): VerifyResult {
+  return { outcome: "failed", gate: "not recorded", sonarFixAttempts: attempts, sonarChangedFiles: files, verdict };
 }
 
 function prTitle(candidate: UpgradeCandidate): string {
