@@ -6,6 +6,12 @@
 /.tirion/
 /.agents/
 
+# Night Shift: the crew's private clone and per-run lock/pointer files
+# (runs/ itself is committed: it is the timestamped log the hackathon asks for)
+/.work/
+/runs/.active-run
+/runs/*/shift.lock
+
 # General
 node_modules/
 .env

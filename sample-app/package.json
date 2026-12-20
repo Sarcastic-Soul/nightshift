@@ -1,0 +1,17 @@
+{
+  "name": "nightshift-sample-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Small app with deliberately old dependencies, kept up to date overnight by the Night Shift crew.",
+  "type": "commonjs",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test test/"
+  },
+  "dependencies": {
+    "chalk": "4.1.2",
+    "date-fns": "2.30.0",
+    "ms": "2.1.2"
+  }
+}
