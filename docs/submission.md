@@ -11,15 +11,15 @@ from and its status. Submissions close **Wed, Dec 23, 2026, 11:59 PM IST**.
 | Demo video | yes | 3 min or less, YouTube or Loom, public or unlisted. Must show **Tirion building the project**, **the agents at work**, and **the pull-the-plug test** | Clips in `~/Videos/Screencasts/nightshift-clips/` (Tirion + SonarQube fix, gate passing). Still to film: agents at work (the run's `night.log`, a crew pull request with the verifier's comment), pull-the-plug (live, `kill -9` then restart and "resuming at step N of 6"; the night run also has a drill at 140 min) | partly filmed |
 | GitHub repository | yes | Public, started during the hackathon. README explains what the agents do and how to run them, and lists AI tools used besides Tirion | https://github.com/Sarcastic-Soul/nightshift (public). README written by Tirion (`391b743`), Claude Code listed | done |
 | SonarQube Cloud project | yes | Gate passing on `main` | https://sonarcloud.io/project/overview?id=Sarcastic-Soul_nightshift (gate Passed on 2026-12-20) | done, keep it green |
-| Run log | yes | Link to the log in `runs/`. At least 6 hours unattended during the hackathon, with timestamps | `https://github.com/Sarcastic-Soul/nightshift/blob/main/runs/<run>/night.log` (run id looks like `night-2026-12-20-HH-MM`; also `supervisor.log`) | after the night |
-| What chore do your agents take care of, and how do they work? | yes | Which agents, how they hand off, how they use Tirion and SonarQube, how they resume after the plug is pulled | See [draft answers](#draft-answers) | drafted; add the night's numbers |
-| How far did you take Tirion, Omega and SonarQube? | yes | One choice: Good / Better / Best | Aim: **Best** ("Omega agents hand every code change to Tirion, and nothing merges until SonarQube passes it"). Claim it only once the night run shows a pull request that Tirion fixed and that passed the gate | Best in code; PR #1 (trial) was a clean bump with no Tirion fix; the night run must show a Tirion-fixed PR with a passing gate |
+| Run log | yes | Link to the log in `runs/`. At least 6 hours unattended during the hackathon, with timestamps | https://github.com/Sarcastic-Soul/nightshift/blob/main/runs/night-2026-12-20-08-26/night.log (6.5 h, 13:56 to 20:26 IST on 2026-12-20; also `supervisor.log`) | done |
+| What chore do your agents take care of, and how do they work? | yes | Which agents, how they hand off, how they use Tirion and SonarQube, how they resume after the plug is pulled | See [draft answers](#draft-answers) | drafted with the night's numbers |
+| How far did you take Tirion, Omega and SonarQube? | yes | One choice: Good / Better / Best | Aim: **Best** ("Omega agents hand every code change to Tirion, and nothing merges until SonarQube passes it"). Claim it only once the night run shows a pull request that Tirion fixed and that passed the gate | Best: shown in the night run. 8 pull requests where Tirion fixed the code and the gate passed (for example zod #27, js-yaml #20). The "gate failed → Tirion" path did not run that night (every gate passed first time) |
 
 ## Part 3: the morning report
 
 | Field | Required | What it needs | Source / plan | Status |
 |---|---|---|---|---|
-| Your morning report | yes (link) | Whatever the agents left after a night's run. "A report that admits what went wrong beats one that only shows the wins." | `https://github.com/Sarcastic-Soul/nightshift/blob/main/runs/<run>/morning-report.md` (also enters the Best Morning Report bonus) | after the night |
+| Your morning report | yes (link) | Whatever the agents left after a night's run. "A report that admits what went wrong beats one that only shows the wins." | https://github.com/Sarcastic-Soul/nightshift/blob/main/runs/night-2026-12-20-08-26/morning-report.md (also enters the Best Morning Report bonus) | done |
 
 ## Part 3: feedback (goes to Sonar and Future AGI)
 
@@ -36,8 +36,9 @@ from and its status. Submissions close **Wed, Dec 23, 2026, 11:59 PM IST**.
 
 ## Before submitting
 
-- [ ] Real 6+ hour run done, log and morning report committed in `runs/`
-- [ ] Pull-the-plug test done on the real run (and filmed)
+- [x] Real 6+ hour run done, log and morning report committed in `runs/` (`night-2026-12-20-08-26`)
+- [x] Pull-the-plug drill done on the real run (16:16 IST, between rounds; back in 1 min)
+- [ ] Pull-the-plug filmed live, mid-step, for the video
 - [x] README rewritten (what the agents do, how to run, license, other AI tools)
 - [ ] Gate still passing on `main` after the last push (checked OK on 2026-12-20 at `83c49be`; check again after `runs/` is pushed)
 - [ ] Video cut to 3 minutes or less, uploaded public or unlisted
@@ -48,7 +49,7 @@ from and its status. Submissions close **Wed, Dec 23, 2026, 11:59 PM IST**.
 
 ## Draft answers
 
-Fill the `<...>` gaps from the morning report, and drop or change any sentence the night does not back up. Plain text, ready to paste.
+Filled in from the morning report of `night-2026-12-20-08-26`. Plain text, ready to paste.
 
 ### Project title
 
@@ -60,15 +61,15 @@ Night Shift keeps a Node.js project's dependencies up to date overnight, includi
 
 Four Omega agents (Scout, Upgrader, Verifier, Reporter) and Tirion work as a crew. The order of the work is fixed in code, and each agent writes the text for its step. Every 30 minutes the Scout runs npm outdated, orders the upgrades safest first and writes a risk note for each. The Upgrader makes a branch, bumps the package and runs the tests. If they fail, it hands the failure to headless Tirion, which changes the application code until the tests pass. Tirion's prompt forbids rolling the package back and skipping or weakening tests, and a guard throws away any fix that rolls the package back or deletes files. The Upgrader then pushes the branch and opens the pull request, and the Verifier waits for SonarQube Cloud to analyse it and reads the quality gate. If the gate fails, the SonarQube issues go back to Tirion. Nothing merges unless the gate passes. The Reporter writes the morning report from the event log.
 
-Every step is an Omega durable task, written to a journal when it starts and when it ends. When the plug is pulled, the crew restarts, picks the same run back up and logs "resuming at step N of 6" without redoing finished steps. A supervisor script keeps the laptop awake, restarts the crew after a crash<, and pulled the plug on purpose once during the night to prove it: keep only if the drill shows in the report>.
+Every step is an Omega durable task, written to a journal when it starts and when it ends. When the plug is pulled, the crew restarts, picks the same run back up and logs "resuming at step N of 6" without redoing finished steps. A supervisor script keeps the laptop awake, restarts the crew after a crash, and pulled the plug on purpose once during the night (SIGKILL to the whole crew); the crew was back within a minute, replayed the finished work from the journal and carried on with the same run.
 
 The agents run on headless Tirion as their model (our own Omega model provider), so the whole crew runs on a Claude plan with no model API key. Tirion also built the project: the crew, the sample app, the README and the SonarQube fixes, which it found through the SonarQube MCP Server.
 
-In the night of <date> the crew ran <hours> hours unattended, looked at <n> upgrades in a 23-dependency sample app, Tirion fixed <n> breaking upgrades, <n> pull requests passed the SonarQube gate, and it restarted <n> time(s), one of them our deliberate pull-the-plug drill.
+On 2026-12-20 the crew ran 6.5 hours unattended (13 rounds) against a sample app with 23 out-of-date dependencies. It opened 24 upgrade pull requests, all with passing tests and a passing SonarQube gate. 16 upgrades passed as they were; 8 major upgrades broke the tests (chalk 6, cron-parser 5 twice, csv-stringify 6, date-fns 4, js-yaml 5, pretty-ms 10, zod 4), and Tirion fixed each in one attempt, 20 to 70 seconds each. It restarted once, and that was our deliberate pull-the-plug drill; there were no real crashes. The morning report also points out its own loose end: a new cron-parser came out during the night, so the crew opened a second pull request for it, and the older one (#14) was closed by hand.
 
 ### How far did you take Tirion, Omega and SonarQube?
 
-Best. Every code change goes through Tirion: the crew itself only bumps versions, runs checks and opens pull requests, and Tirion makes every code fix, both for broken tests and for failed SonarQube gates. Nothing merges until the SonarQube Cloud gate passes on the pull request (example: <pull request from the night where Tirion fixed the code and the gate passed>).
+Best. Every code change goes through Tirion: the crew itself only bumps versions, runs checks and opens pull requests, and Tirion makes every code fix, both for broken tests and for failed SonarQube gates. Nothing merges until the SonarQube Cloud gate passes on the pull request (example: https://github.com/Sarcastic-Soul/nightshift/pull/27, zod 3 → 4: zod 4 dropped error.errors and changed the default "Required" message, so 3 tests failed; Tirion switched sample-app/src/validate.js to error.issues and restored the message, without touching the tests, and the gate passed). On the night every gate passed first time, so the path where a failed gate goes back to Tirion is built and tested but did not run on the night.
 
 ### Feedback: Tirion
 
@@ -80,4 +81,4 @@ Improve: tirion --prompt started from inside another Tirion session exits 1 with
 
 Liked: the durable task journal (runOmegaDurableTaskEpoch, planOmegaDurableTaskRecovery, FileOmegaDurableTaskJournalStore) made the pull-the-plug resume simple and testable. The ModelProvider interface was small enough to plug in headless Tirion as a model. Many built-in providers.
 
-Improve: no built-in provider for a coding-agent CLI or a chat subscription. omega init creates many scaffold files (blueprint, eval, simulation, workflow) that a small local project does not use; a minimal template would help. <add anything from the night run>
+Improve: no built-in provider for a coding-agent CLI or a chat subscription. omega init creates many scaffold files (blueprint, eval, simulation, workflow) that a small local project does not use; a minimal template would help. The durable task journal records a failed step, but that same step cannot then be run again ("journal transition conflict ... cannot replace failed with started"), so we had to count a failed step as handled for the rest of the night; a built-in way to retry a failed step would help.

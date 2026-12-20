@@ -1,0 +1,7 @@
+2026-12-20T08:26:29Z [supervisor] night shift supervisor starting in /home/anish-kumar/Code/Hackathons/wemakedevs/nightshift/app (runs in /home/anish-kumar/Code/Hackathons/wemakedevs/nightshift/runs)
+2026-12-20T08:26:29Z [supervisor] pull-the-plug drill armed: the crew is killed once after 140 min
+2026-12-20T08:26:29Z [supervisor] crew started (pid 1046347, process group 1046347)
+2026-12-20T10:46:30Z [supervisor] drill: pulling the plug on purpose: SIGKILL to the crew's process group 1046347 after 140 min
+2026-12-20T10:46:35Z [supervisor] crew exited with 137; restart 1 of 20 in 20 s (it resumes the same run)
+2026-12-20T10:46:55Z [supervisor] crew started (pid 1080619, process group 1080619)
+2026-12-20T14:56:59Z [supervisor] crew finished the shift (exit 0); supervisor done
