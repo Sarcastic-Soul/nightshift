@@ -32,6 +32,7 @@ test("an Omega agent on the tirion model gets its answer from headless Tirion, r
   const args = calls[0]!.args;
   assert.equal(args[args.indexOf("--mode") + 1], "ask");
   assert.equal(args[args.indexOf("--deny-tool") + 1], "*");
+  assert.equal(args[args.indexOf("--reasoning-effort") + 1], "low");
   assert.equal(args[args.indexOf("-C") + 1], cwd);
   const prompt = args[args.indexOf("--prompt") + 1]!;
   assert.match(prompt, /You are the Reporter/);

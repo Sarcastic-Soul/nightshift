@@ -70,6 +70,14 @@ export type UpgradeSummary = UpgradeCandidate & {
   /** Whether `npm test` passed on the upgrade (after any Tirion fix). Separate from the SonarQube gate. */
   readonly testsPassed: boolean;
   readonly verdict: string;
+  /** What the first test run reported before Tirion stepped in; `null` when the tests passed straight away. */
+  readonly failure: string | null;
+  /** Files Tirion changed to make the tests pass (empty when it was not needed or did not succeed). */
+  readonly changedFiles: string[];
+  readonly sonarFixAttempts: number;
+  readonly prNumber: number | null;
+  /** Wall-clock minutes from the `prepare` step starting to the `verify-gate` step finishing. */
+  readonly minutes: number;
 };
 
 type Handler = (ctx: OmegaDurableTaskStepHandlerContext) => Promise<unknown>;
@@ -97,7 +105,9 @@ export class NightPipeline {
   async upgrade(candidate: UpgradeCandidate): Promise<UpgradeSummary> {
     const key = upgradeKey(candidate);
     const prior = (ctx: OmegaDurableTaskStepHandlerContext) => ctx.priorResults as unknown as Record<string, never>;
-    const receipt = await this.runEpoch(`upgrade-${key}`, "upgrader", [
+    const epochId = `upgrade-${key}`;
+    const startedAt = Date.now();
+    const receipt = await this.runEpoch(epochId, "upgrader", [
       this.step("prepare", async () => this.prepareBranch(candidate)),
       this.step("bump", async () => this.bump(candidate)),
       this.step("test", async () => this.runTests("upgrader", `tests after bumping ${key}`)),
@@ -105,6 +115,7 @@ export class NightPipeline {
       this.step("open-pr", async (ctx) => this.openPullRequest(candidate, prior(ctx)["tirion-fix"] as FixResult)),
       this.step("verify-gate", async (ctx) => this.verify(candidate, prior(ctx)["open-pr"] as PrResult))
     ]);
+    const test = resultOf<TestResult>(receipt, "test");
     const fix = resultOf<FixResult>(receipt, "tirion-fix");
     const pr = resultOf<PrResult>(receipt, "open-pr");
     const verify = resultOf<VerifyResult>(receipt, "verify-gate");
@@ -116,7 +127,12 @@ export class NightPipeline {
       prUrl: pr.url,
       tirionAttempts: fix.attempts,
       testsPassed: fix.passed,
-      verdict: verify.verdict
+      verdict: verify.verdict,
+      failure: test.passed ? null : failureSummary(test.output),
+      changedFiles: fix.changedFiles,
+      sonarFixAttempts: verify.sonarFixAttempts,
+      prNumber: pr.number,
+      minutes: await this.minutesSpent(epochId, startedAt)
     };
     this.deps.log.event("verifier", "upgrade_result", `${key}: ${describeOutcome(summary)}`, summary);
     return summary;
@@ -133,6 +149,19 @@ export class NightPipeline {
   }
 
   // ---------------------------------------------------------------- durable plumbing
+
+  /**
+   * Minutes from `prepare` starting to `verify-gate` finishing, read from the journal so an upgrade
+   * resumed after a crash counts from its first start. Falls back to this process's own clock.
+   */
+  private async minutesSpent(epochId: string, fallbackStart: number): Promise<number> {
+    const records = await this.deps.journal.list({ taskId: TASK_ID, epochId });
+    const started = records.find((r) => r.stepId === "prepare")?.createdAt;
+    const finished = records.find((r) => r.stepId === "verify-gate" && r.status === "succeeded")?.updatedAt;
+    const from = started ? Date.parse(started) : fallbackStart;
+    const to = finished ? Date.parse(finished) : Date.now();
+    return Math.max(0, Math.round((to - from) / 6_000) / 10);
+  }
 
   private step(stepId: string, handler: Handler): OmegaDurableTaskStepDefinition {
     return {
@@ -188,12 +217,28 @@ export class NightPipeline {
     if (clone.code !== 0) {
       this.deps.log.info("scout", `cloning ${config.repoUrl} into ${config.workDir}`);
       await mustExec(exec, "git", ["clone", config.repoUrl, config.workDir], { cwd: join(config.workDir, "..") });
+    } else {
+      await this.trackConfiguredRepo();
     }
     await this.resetTo(`origin/${config.baseBranch}`, ["checkout", "--detach"]);
     const commit = (await this.git(["rev-parse", "HEAD"])).stdout.trim();
     await this.npmInstallClean();
     this.deps.log.info("scout", `clone synced to ${config.baseBranch} at ${commit.slice(0, 8)}`);
     return { commit };
+  }
+
+  /** An old clone keeps whatever `origin` it was made with; branches and pull requests must reach `repoUrl`. */
+  private async trackConfiguredRepo(): Promise<void> {
+    const { config, exec, log } = this.deps;
+    const current = await exec("git", ["remote", "get-url", "origin"], { cwd: config.workDir });
+    const url = current.stdout.trim();
+    if (current.code !== 0) {
+      await this.git(["remote", "add", "origin", config.repoUrl]);
+      log.event("scout", "origin_changed", `the clone had no origin; set it to ${config.repoUrl}`, { from: null, to: config.repoUrl });
+    } else if (url !== config.repoUrl) {
+      await this.git(["remote", "set-url", "origin", config.repoUrl]);
+      log.event("scout", "origin_changed", `the clone's origin pointed at ${url}; switched it to ${config.repoUrl}`, { from: url, to: config.repoUrl });
+    }
   }
 
   private async scan(): Promise<OutdatedPackage[]> {

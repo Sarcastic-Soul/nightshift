@@ -11,11 +11,7 @@
     ]
   },
   "include": [
-    "quickstart.ts",
-    "tools.ts",
-    "skills.ts",
     "src/**/*.ts",
-    "test/**/*.ts",
-    "scripts/**/*.ts"
+    "test/**/*.ts"
   ]
 }

@@ -15,7 +15,7 @@ import { TirionWorker } from "../src/tirion.js";
 const quietCrew: CrewVoice = { ask: async (_role, _prompt, fallback) => fallback };
 
 /** A fake machine: git, npm and tirion answer from memory; `npm test` fails until Tirion has run. */
-function fakeWorld(options: { hangOnFirstTest?: boolean } = {}) {
+function fakeWorld(options: { hangOnFirstTest?: boolean; origin?: string } = {}) {
   const root = mkdtempSync(join(tmpdir(), "nightshift-test-"));
   const appDir = join(root, "work", "sample-app");
   mkdirSync(appDir, { recursive: true });
@@ -36,6 +36,7 @@ function fakeWorld(options: { hangOnFirstTest?: boolean } = {}) {
     if (command === "git") {
       if (args[0] === "rev-parse") return ok(args[1] === "HEAD" ? "0123456789abcdef\n" : "true\n");
       if (args[0] === "status") return ok(tirionRan ? " M sample-app/src/dates.ts\n M sample-app/package.json\n" : "");
+      if (args[0] === "remote" && args[1] === "get-url") return ok(`${options.origin ?? config.repoUrl}\n`);
       return ok();
     }
     if (command === "npm" && args[0] === "outdated") {
@@ -78,8 +79,38 @@ test("a broken upgrade is handed to Tirion and committed once tests pass", async
   const summary = await world.pipeline().upgrade({ name: "date-fns", from: "2.30.0", to: "4.1.0", bump: "major", dev: false });
   assert.equal(summary.outcome, "committed_locally");
   assert.equal(summary.tirionAttempts, 1);
+  assert.equal(summary.failure, "TypeError: format is not a function");
+  assert.deepEqual(summary.changedFiles, ["sample-app/src/dates.ts"]);
+  assert.equal(summary.sonarFixAttempts, 0);
+  assert.equal(summary.prNumber, null);
+  assert.ok(summary.minutes >= 0 && summary.minutes < 1);
   assert.equal(world.calls.filter((c) => c.startsWith("tirion ")).length, 1);
   assert.ok(world.calls.some((c) => c.startsWith("git commit -m chore(deps): bump date-fns from 2.30.0 to 4.1.0")));
+});
+
+test("a clean upgrade records no failure", async () => {
+  const world = fakeWorld();
+  const summary = await world.pipeline().upgrade({ name: "ms", from: "2.1.2", to: "2.1.3", bump: "patch", dev: false });
+  assert.equal(summary.failure, null);
+  assert.deepEqual(summary.changedFiles, []);
+  assert.equal(summary.tirionAttempts, 0);
+});
+
+test("an old clone is pointed back at the configured repository before fetching", async () => {
+  const world = fakeWorld({ origin: "/home/me/old-trial-clone" });
+  await world.pipeline().scanCycle(1);
+  const setUrl = world.calls.indexOf("git remote set-url origin https://github.com/Sarcastic-Soul/nightshift.git");
+  assert.ok(setUrl >= 0, "origin must be switched");
+  assert.ok(setUrl < world.calls.indexOf("git fetch --prune origin"), "before the fetch");
+  const changed = world.log.events().find((e) => e.kind === "origin_changed");
+  assert.match(changed?.message ?? "", /pointed at \/home\/me\/old-trial-clone; switched it to https:\/\/github\.com\/Sarcastic-Soul\/nightshift\.git/);
+});
+
+test("a clone already on the configured repository keeps its origin", async () => {
+  const world = fakeWorld();
+  await world.pipeline().scanCycle(1);
+  assert.ok(!world.calls.some((c) => c.startsWith("git remote set-url")));
+  assert.ok(!world.log.events().some((e) => e.kind === "origin_changed"));
 });
 
 test("after the plug is pulled mid-step, the restart resumes without redoing finished steps", async () => {

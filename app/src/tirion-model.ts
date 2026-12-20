@@ -48,6 +48,9 @@ export class TirionModelProvider implements ModelProvider {
         "*",
         "--no-subagents",
         "--no-memory-auto-save",
+        // The agents only write short prose; deep reasoning would just cost time and quota.
+        "--reasoning-effort",
+        "low",
         "--prompt",
         prompt
       ],
