@@ -1,6 +1,6 @@
 "use strict";
 
-const stringify = require("csv-stringify/lib/sync");
+const { stringify } = require("csv-stringify/sync");
 const { marked } = require("marked");
 const escapeHtml = require("escape-html");
 
