@@ -188,8 +188,8 @@ What the code does (`app/src/sonar.ts`, `app/src/pipeline.ts`):
 | Level | Requirement | Status |
 |---|---|---|
 | Good | Built with Tirion, runs on Omega | Done |
-| Better | Omega agents read SonarQube results and act on them | Built (verifier reads the gate and issues, sends them to Tirion). SonarQube Cloud is connected, the token is set, and the gate on `main` passes; not yet run against a real pull request |
-| Best | Every code change goes through Tirion; nothing merges until SonarQube passes | Built in code; needs a real run with SonarQube connected to show it |
+| Better | Omega agents read SonarQube results and act on them | Done. Shown on a real pull request in `trial-3` (#1): the Verifier waited for SonarQube's analysis of the PR, read the gate (OK) and wrote its verdict as a PR comment |
+| Best | Every code change goes through Tirion; nothing merges until SonarQube passes | Done in code and shown in trials: the crew never edits code itself (Tirion fixed chalk 6 and date-fns 4 in `trial-2`), and PR #1 was left for a human after the gate passed (auto-merge off). The overnight run shows it at scale |
 
 ## Trust
 
@@ -208,6 +208,8 @@ Why a team could leave it running:
 |---|---|---|---|
 | 2026-12-20 | `trial-1` (0.02 h, started from inside a Tirion session) | echo | `ms` 2.1.2 → 2.1.3 passed and was committed locally. Both Tirion fix attempts (`chalk` 6.0.1, `date-fns` 4.4.0) exited with code 1 immediately, so those upgrades were given up. Round 2 correctly skipped all three as already handled. |
 | 2026-12-20 | `trial-2` (0.25 h, started from a normal terminal) | tirion (Claude plan) | First run with every model call going through Tirion. The Scout agent wrote correct risk notes (chalk 5+ is ESM-only, date-fns 3 dropped per-function requires). `ms` passed straight away. Tirion fixed both breaking upgrades in 1 attempt each: `chalk` 6.0.1 in 20 s (`require("chalk")` → `const { default: chalk } = require("chalk")`, `sample-app/src/index.js`) and `date-fns` 4.4.0 in 40 s (per-function requires → named imports, `sample-app/src/reminders.js`). No test files changed; all tests passed after each fix. All 3 committed on local branches (publishing off). Problem found: the Reporter's opening called the upgrades "untested" because the SonarQube gate had not run, though the tests passed. Fixed the same day: each upgrade now records `testsPassed`, and the Reporter is told tests and the gate are separate checks. |
+| 2026-12-20 | `trial-3` (publishing on, 1 upgrade, against the grown 23-dependency sample app) | tirion (Claude plan) | First run end to end on GitHub. The Scout planned `escape-html` 1.0.2 → 1.0.3 (patch, lowest risk) and held the other 22 for later rounds. Tests passed; the Upgrader pushed the branch and opened pull request #1 with a description written by the agent; SonarQube Cloud analysed the PR in about 30 s, gate OK; the Verifier wrote its verdict ("ready to merge, with a manual merge required") as a PR comment and left it open (auto-merge off). Stopped with Ctrl+C after the round (exit 130, logged as a clean stop). PR #1 was then closed and its branch deleted, so the overnight run starts clean. |
+| 2026-12-20 | `drill-1` (5 min under `scripts/night.sh`, publishing off, echo model) | echo | Test of the supervisor's pull-the-plug drill with the real crew. 3 patch upgrades committed locally; after 1 min the supervisor sent SIGKILL to the crew's whole process group (exit 137), restarted it 20 s later, and the crew logged "the last shift died without stopping ... restarting from the journal", replayed the finished round (3 steps) and upgrades (6 steps each) from the Omega journal without redoing them, and ended the shift normally (exit 0). The morning report listed the drill as deliberate (🔌) and the restart separately. |
 
 ## Other AI tools used
 

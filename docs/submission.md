@@ -7,26 +7,26 @@ from and its status. Submissions close **Wed, Dec 23, 2026, 11:59 PM IST**.
 
 | Field | Required | What it needs | Source / plan | Status |
 |---|---|---|---|---|
-| Project title | yes | Name the project is listed under | "Night Shift" or a sharper name | to decide |
-| Demo video | yes | 3 min or less, YouTube or Loom, public or unlisted. Must show **Tirion building the project**, **the agents at work**, and **the pull-the-plug test** | Clips in `~/Videos/Screencasts/nightshift-clips/` (Tirion + SonarQube fix, gate passing). Still to film: agents at work, pull-the-plug | partly filmed |
-| GitHub repository | yes | Public, started during the hackathon. README explains what the agents do and how to run them, and lists AI tools used besides Tirion | https://github.com/Sarcastic-Soul/nightshift (public). Root README is still hackathon notes; needs rewriting, with Claude Code listed | README to write |
+| Project title | yes | Name the project is listed under | **Night Shift** (suggested: "Night Shift: dependency upgrades that fix their own breakage") | draft below |
+| Demo video | yes | 3 min or less, YouTube or Loom, public or unlisted. Must show **Tirion building the project**, **the agents at work**, and **the pull-the-plug test** | Clips in `~/Videos/Screencasts/nightshift-clips/` (Tirion + SonarQube fix, gate passing). Still to film: agents at work (the run's `night.log`, a crew pull request with the verifier's comment), pull-the-plug (live, `kill -9` then restart and "resuming at step N of 6"; the night run also has a drill at 150 min) | partly filmed |
+| GitHub repository | yes | Public, started during the hackathon. README explains what the agents do and how to run them, and lists AI tools used besides Tirion | https://github.com/Sarcastic-Soul/nightshift (public). README written by Tirion (`391b743`), Claude Code listed | done |
 | SonarQube Cloud project | yes | Gate passing on `main` | https://sonarcloud.io/project/overview?id=Sarcastic-Soul_nightshift (gate Passed on 2026-12-20) | done, keep it green |
-| Run log | yes | Link to the log in `runs/`. At least 6 hours unattended during the hackathon, with timestamps | `runs/<run>/night.log` from the real run | not run yet |
-| What chore do your agents take care of, and how do they work? | yes | Which agents, how they hand off, how they use Tirion and SonarQube, how they resume after the plug is pulled | Draft from `docs/tool-usage.md` (Omega, Tirion, SonarQube sections) after the real run | draft later |
-| How far did you take Tirion, Omega and SonarQube? | yes | One choice: Good / Better / Best | Aim: **Best** ("Omega agents hand every code change to Tirion, and nothing merges until SonarQube passes it"). Only claim it once a real run shows a PR going through Tirion and the SonarQube gate | Best is built, not yet shown |
+| Run log | yes | Link to the log in `runs/`. At least 6 hours unattended during the hackathon, with timestamps | `https://github.com/Sarcastic-Soul/nightshift/blob/main/runs/<run>/night.log` (run id looks like `night-2026-12-20-HH-MM`; also `supervisor.log`) | after the night |
+| What chore do your agents take care of, and how do they work? | yes | Which agents, how they hand off, how they use Tirion and SonarQube, how they resume after the plug is pulled | See [draft answers](#draft-answers) | drafted; add the night's numbers |
+| How far did you take Tirion, Omega and SonarQube? | yes | One choice: Good / Better / Best | Aim: **Best** ("Omega agents hand every code change to Tirion, and nothing merges until SonarQube passes it"). Only claim it once a real run shows a PR going through Tirion and the SonarQube gate | Best shown on a real PR (#1, 2026-12-20): see draft |
 
 ## Part 3: the morning report
 
 | Field | Required | What it needs | Source / plan | Status |
 |---|---|---|---|---|
-| Your morning report | yes (link) | Whatever the agents left after a night's run. "A report that admits what went wrong beats one that only shows the wins." | `runs/<run>/morning-report.md` from the real run (also enters the Best Morning Report bonus). Could also be posted to Discord/Slack | not run yet |
+| Your morning report | yes (link) | Whatever the agents left after a night's run. "A report that admits what went wrong beats one that only shows the wins." | `https://github.com/Sarcastic-Soul/nightshift/blob/main/runs/<run>/morning-report.md` (also enters the Best Morning Report bonus) | after the night |
 
 ## Part 3: feedback (goes to Sonar and Future AGI)
 
 | Field | Required | Notes to use |
 |---|---|---|
 | What did you like about Tirion, and what would you improve? | yes | Liked: headless `--prompt` made it the crew's fixer and the agents' model (Claude plan through `claude-plan`, no API key); fixed chalk 6 and date-fns 4 breaks in one try each; `/trust` review before running checked-in MCP servers. Broke / missing: `tirion --prompt` started from inside a Tirion session exits 1 with no reason; Vortex needs a paid plan, so no built-in SonarQube checks on the Free plan; a server argument that only *names* an env var (`SONARQUBE_TOKEN`) is treated as a secret and the server is dropped; values from `.env` are redacted in prompts even when not secret (project key); first `git push` fails in the sandbox (SSH config permissions) |
-| What did you like about Omega, and what would you improve? | yes | Liked: durable task journal (`runOmegaDurableTaskEpoch`, `planOmegaDurableTaskRecovery`, `FileOmegaDurableTaskJournalStore`) made pull-the-plug resume easy; pluggable `ModelProvider` let us run agents on headless Tirion; many built-in providers (Nebius included). Missing / rough: no built-in provider for a coding-agent CLI or a Claude subscription; `omega init` scaffold files we did not use (`omega.agent.json`, `tools.ts`); add more from the real run |
+| What did you like about Omega, and what would you improve? | yes | Liked: durable task journal (`runOmegaDurableTaskEpoch`, `planOmegaDurableTaskRecovery`, `FileOmegaDurableTaskJournalStore`) made pull-the-plug resume easy; pluggable `ModelProvider` let us run agents on headless Tirion; many built-in providers (Nebius included). Missing / rough: no built-in provider for a coding-agent CLI or a Claude subscription; `omega init` makes many scaffold files a small project does not need (we removed them); add more from the real run |
 
 ## Part 4: optional
 
@@ -38,8 +38,44 @@ from and its status. Submissions close **Wed, Dec 23, 2026, 11:59 PM IST**.
 
 - [ ] Real 6+ hour run done, log and morning report committed in `runs/`
 - [ ] Pull-the-plug test done on the real run (and filmed)
-- [ ] README rewritten (what the agents do, how to run, license, other AI tools)
-- [ ] Gate still passing on `main` after the last push
+- [x] README rewritten (what the agents do, how to run, license, other AI tools)
+- [ ] Gate still passing on `main` after the last push (checked OK on 2026-12-20 at `83c49be`; check again after `runs/` is pushed)
 - [ ] Video cut to 3 minutes or less, uploaded public or unlisted
 - [ ] Answers written; "how far" answer matches what the run shows
 - [ ] Optional: X and LinkedIn posts live
+
+## Draft answers
+
+Fill the `<...>` gaps from the morning report. Plain text, ready to paste.
+
+### Project title
+
+Night Shift
+
+### What chore do your agents take care of, and how do they work?
+
+Night Shift keeps a Node.js project's dependencies up to date overnight, including the upgrades that break the code. Dependabot and Renovate open a pull request and stop when the tests go red; Night Shift fixes the break.
+
+Four Omega agents (Scout, Upgrader, Verifier, Reporter) and Tirion work as a crew. Every 30 minutes the Scout runs npm outdated, orders the upgrades safest first and writes a risk note for each. The Upgrader makes a branch, bumps the package and runs the tests. If they fail, it hands the failure to headless Tirion, which changes the application code until the tests pass. Tirion may not roll the package back or touch the tests, and a guard throws away any fix that does. The Verifier opens the pull request, waits for SonarQube Cloud to analyse it, and reads the quality gate. If the gate fails, the SonarQube issues go back to Tirion. Nothing merges unless the gate passes. The Reporter writes the morning report from the event log.
+
+Every step is an Omega durable task, written to a journal when it starts and when it ends. When the plug is pulled, the crew restarts, picks the same run back up and logs "resuming at step N of 6" without redoing finished steps. A supervisor script keeps the laptop awake, restarts the crew after a crash, and pulled the plug on purpose once during the night to prove it.
+
+The agents run on headless Tirion as their model (our own Omega model provider), so the whole crew runs on a Claude plan with no model API key. Tirion also built the project: the crew, the sample app, the README and the SonarQube fixes, which it found through the SonarQube MCP Server.
+
+In the night of <date> the crew ran <hours> hours unattended, looked at <n> upgrades in a 23-dependency sample app, Tirion fixed <n> breaking upgrades, <n> pull requests passed the SonarQube gate, and it survived <n> crash(es).
+
+### How far did you take Tirion, Omega and SonarQube?
+
+Best. Every code change goes through Tirion: the crew itself only bumps versions, runs checks and opens pull requests, and Tirion makes every code fix, both for broken tests and for failed SonarQube gates. Nothing merges until the SonarQube Cloud gate passes on the pull request (example: pull request #1, gate passed, verifier verdict as a comment).
+
+### Feedback: Tirion
+
+Liked: headless --prompt made it easy to use Tirion both as the crew's code fixer and as the model behind the Omega agents, on a Claude plan with no API key. It fixed real breaking upgrades (chalk 6 ESM, date-fns 4 imports) in one try each. The SonarQube MCP Server worked well inside a session (list issues, show_rule, analyze_code_snippet), and /trust before running a checked-in MCP server is a good safety step.
+
+Improve: tirion --prompt started from inside another Tirion session exits 1 with no reason. Vortex needs a paid plan, so the Free plan has no built-in SonarQube checks. An MCP server argument that only names an environment variable (SONARQUBE_TOKEN) is treated as a secret and the server is silently dropped. Values read from .env are redacted in output even when they are not secret (a project key). Unattended runs deny network by default, and the reason only shows at the end (an up-front warning would help).
+
+### Feedback: Omega
+
+Liked: the durable task journal (runOmegaDurableTaskEpoch, planOmegaDurableTaskRecovery, FileOmegaDurableTaskJournalStore) made the pull-the-plug resume simple and testable. The ModelProvider interface was small enough to plug in headless Tirion as a model. Many built-in providers.
+
+Improve: no built-in provider for a coding-agent CLI or a chat subscription. omega init creates many scaffold files (blueprint, eval, simulation, workflow) that a small local project does not use; a minimal template would help. <add anything from the night run>
