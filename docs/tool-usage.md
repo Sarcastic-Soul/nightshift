@@ -23,6 +23,7 @@ Tirion is the main coding tool. The crew (`app/src/`) and the sample app
 
 | Date | Tirion session | Model | Mode | What it built |
 |---|---|---|---|---|
+| 2026-12-20 | `sess_089283fea62ebb95` | claude-opus-5-5 (Claude plan) | build | Commit `27ed95d`: fixed the 2 SonarQube issues found through the SonarQube MCP Server (see [SonarQube issues found and fixed](#sonarqube-issues-found-and-fixed)). 156 events, about $0.71 (Tirion's estimate). |
 | 2026-12-20 | `sess_c4a6122a486315c8` | claude-opus-5-5 (Claude plan, through Tirion's `claude-plan` provider) | build | Commits `d927794` (crew: scout, upgrader, Tirion worker, verifier, reporter, Omega durable pipeline, SonarQube client, tests, sample app) and `5ae08ba` (log why Tirion failed, short test-failure summaries). 984 events, 120 model calls, about $6.08 (Tirion's estimate). Ran `tsc --noEmit` and `npm test` itself to check its work. |
 
 Screenshots of these sessions are in the submission notes (Tirion v0.5.0,
@@ -136,8 +137,19 @@ coding session.
 
 | Found | Issue | Rule | How it was found | Fixed in | Gate before → after |
 |---|---|---|---|---|---|
-| 2026-12-20 | `app/src/crew.ts:44`: object literal used as a default parameter (minor) | `typescript:S7737` | First SonarQube Cloud analysis; listed by Tirion through the SonarQube MCP Server | open | not computed → ? |
-| 2026-12-20 | `app/src/report.ts:89`: regular expression can backtrack (super-linear runtime) (major) | `typescript:S8786` | First SonarQube Cloud analysis; listed by Tirion through the SonarQube MCP Server | open | not computed → ? |
+| 2026-12-20 | `app/src/crew.ts:44`: object literal used as a default parameter (minor) | `typescript:S7737` | First SonarQube Cloud analysis; listed by Tirion through the SonarQube MCP Server | `27ed95d` by Tirion: moved the default into a constant, `DEFAULT_TIRION_MODEL` | not computed → **Passed** |
+| 2026-12-20 | `app/src/report.ts:89`: regular expression can backtrack (super-linear runtime) (major) | `typescript:S8786` | First SonarQube Cloud analysis; listed by Tirion through the SonarQube MCP Server | `27ed95d` by Tirion: `/\s*\n\s*/g` → `/\s+/g` with a callback that only turns runs containing a newline into one space (same output, linear time) | not computed → **Passed** |
+
+How the fix went (Tirion session `sess_089283fea62ebb95`, 2026-12-20, recorded
+on screen): after `/trust trust` approved the `sonarqube` server, Tirion called
+`search_sonar_issues_in_projects` (2 issues), read both rules with `show_rule`,
+made the two edits, checked each fixed file with `analyze_code_snippet`
+(0 issues), ran `npx tsc --noEmit` and `npm test` in `app/` (17 of 17 passed),
+committed and pushed. About 2 min 22 s, 15 tool calls. The first `git push`
+failed inside Tirion's sandbox (SSH config permissions); Tirion re-ran only the
+push outside the sandbox after approval. SonarQube Cloud then analyzed the
+push: quality gate **Passed** (all 5 "Sonar way" new-code conditions OK),
+0 open issues.
 
 Add a row for every issue fixed, including ones the crew sends to Tirion
 during a night run.
@@ -159,7 +171,7 @@ What the code does (`app/src/sonar.ts`, `app/src/pipeline.ts`):
 | Level | Requirement | Status |
 |---|---|---|
 | Good | Built with Tirion, runs on Omega | Done |
-| Better | Omega agents read SonarQube results and act on them | Built (verifier reads the gate and issues, sends them to Tirion). SonarQube Cloud is connected and the token is set; not yet run against a real pull request |
+| Better | Omega agents read SonarQube results and act on them | Built (verifier reads the gate and issues, sends them to Tirion). SonarQube Cloud is connected, the token is set, and the gate on `main` passes; not yet run against a real pull request |
 | Best | Every code change goes through Tirion; nothing merges until SonarQube passes | Built in code; needs a real run with SonarQube connected to show it |
 
 ## Trust
@@ -192,9 +204,6 @@ The rules ask for these to be listed in the README.
 
 ## Not done yet
 
-- The quality gate computed and passing on `main` (after the next push).
-- Tirion fixes the 2 open SonarQube issues using the SonarQube MCP Server
-  (record it for the video, then fill in the table above).
 - A bigger target than `sample-app/` (3 outdated packages), so the 6-hour log
   has real work all night.
 - The real 6+ hour run, saved in `runs/`.
