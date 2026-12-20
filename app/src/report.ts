@@ -86,7 +86,7 @@ export function renderReport(facts: ReportFacts, opening: string): string {
   if (facts.upgrades.length === 0) lines.push("Nothing was upgraded tonight.");
   for (const u of facts.upgrades) {
     lines.push(`- ${ICON[u.outcome]} **${u.name}** ${u.from} → ${u.to} (${u.bump}): ${describeOutcome(u)}; ${testsText(u.testsPassed)}`);
-    if (u.verdict) lines.push(`  - Verifier: ${u.verdict.replace(/\s*\n\s*/g, " ")}`);
+    if (u.verdict) lines.push(`  - Verifier: ${u.verdict.replace(/\s+/g, (ws) => (ws.includes("\n") ? " " : ws))}`);
   }
   lines.push("", "## Crashes and restarts", "");
   if (facts.crashes.length === 0 && facts.resumes.length === 0) lines.push("None. The crew ran straight through.");

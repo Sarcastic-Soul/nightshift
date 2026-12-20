@@ -11,6 +11,8 @@ import { TIRION_MODEL_ID, TirionModelProvider, type TirionModelOptions } from ".
 
 type CrewRole = Extract<Role, "scout" | "upgrader" | "verifier" | "reporter">;
 
+const DEFAULT_TIRION_MODEL: TirionModelOptions = { command: "tirion", timeoutMs: 5 * 60_000 };
+
 const INSTRUCTIONS: Record<CrewRole, string> = {
   scout:
     "You are the Scout of a night-shift crew that keeps npm dependencies up to date. Given the outdated packages and tonight's plan, write one short line per selected package on its upgrade risk (breaking changes to expect for a major bump, low risk for a patch). Plain text, no preamble.",
@@ -41,7 +43,7 @@ export class OmegaCrew implements CrewVoice {
     private readonly modelSpec: string,
     private readonly log: NightLog,
     private readonly runId: string,
-    tirionModel: TirionModelOptions = { command: "tirion", timeoutMs: 5 * 60_000 }
+    tirionModel: TirionModelOptions = DEFAULT_TIRION_MODEL
   ) {
     const providers = new ProviderRegistry();
     providers.register(
