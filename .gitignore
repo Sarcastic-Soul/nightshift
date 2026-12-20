@@ -1,0 +1,14 @@
+# Personal hackathon notes (kept out of git on purpose)
+/README.md
+
+# Private agent/editor state for this workspace
+/.omega/
+/.tirion/
+/.agents/
+
+# General
+node_modules/
+.env
+.env.*
+!.env.example
+.DS_Store
