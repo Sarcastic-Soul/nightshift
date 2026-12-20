@@ -9,17 +9,17 @@ Why: Dependabot and Renovate open a pull request for each new version. When the 
 The shift lasts 6.5 hours by default. Every 30 minutes the crew starts a new round:
 
 1. **Scout** runs `npm outdated` in its own clone of the target repo, orders the upgrades safest first (patch, then minor, then major) and writes a risk note for each. It hands the list to the Upgrader.
-2. **Upgrader** makes a branch per package, bumps the version and runs `npm test`. If the tests pass, it goes straight to the Verifier. If they fail, it hands the failure to Tirion.
-3. **Tirion** (headless) changes the application code until the tests pass with the new version. A guard throws the fix away if it breaks the rules (see below), and the tests run again after every attempt. If Tirion fails twice, the crew gives up on that package and moves on.
-4. **Verifier** opens the pull request, waits for SonarQube Cloud to analyse it and reads the quality gate. If the gate fails, it sends the SonarQube issues back to Tirion. It writes a verdict and merges only when the gate is OK and auto-merge is on.
+2. **Upgrader** makes a branch per package, bumps the version and runs `npm test`. If they fail, it hands the failure to Tirion. Once the tests pass, it pushes the branch and opens the pull request, then hands it to the Verifier.
+3. **Tirion** (headless) changes the application code until the tests pass with the new version. A guard throws the fix away if the package was rolled back or files were deleted, and the tests run again after every attempt. If Tirion fails twice, the crew gives up on that package and moves on.
+4. **Verifier** waits for SonarQube Cloud to analyse the pull request and reads the quality gate. If the gate fails, it sends the SonarQube issues back to Tirion. It writes a verdict and merges only when the gate is OK and auto-merge is on.
 5. **Reporter** writes the morning report from the event log.
 
 ```mermaid
 flowchart LR
-  S[Scout<br/>npm outdated, plan] --> U[Upgrader<br/>branch, bump, npm test]
-  U -- tests pass --> V[Verifier<br/>open PR, SonarQube gate]
+  S[Scout<br/>npm outdated, plan] --> U[Upgrader<br/>branch, bump, npm test, open PR]
+  U -- tests pass, PR open --> V[Verifier<br/>SonarQube gate]
   U -- tests fail --> T[Tirion<br/>fix the code]
-  T -- fix kept, tests pass --> V
+  T -- fix kept, tests pass --> U
   T -- fails twice --> G[give up, report it]
   V -- gate failed: issues --> T
   V -- gate OK --> M[merge if auto-merge is on,<br/>else wait for a human]
@@ -32,7 +32,7 @@ Decisions stay in code: what to upgrade, whether the tests and the gate passed, 
 ## How it uses Tirion
 
 - **Tirion built the project.** The crew in `app/src/`, the sample app and the fixes for the SonarQube issues were written in Tirion sessions. [`docs/tool-usage.md`](docs/tool-usage.md) lists the sessions, their commits, and the issues fixed.
-- **Tirion is the crew's only code fixer.** `app/src/tirion.ts` runs `tirion --prompt` in build mode inside the crew's clone. The prompt forbids downgrading or pinning the package back, deleting or skipping tests, and weakening assertions. After each attempt a guard in `app/src/pipeline.ts` throws the change away if the package is no longer at the new version or if files were deleted, and the tests must pass again. The crew itself never edits source code; it only bumps versions, runs checks, commits and opens pull requests.
+- **Tirion is the crew's only code fixer.** `app/src/tirion.ts` runs `tirion --prompt` in build mode inside the crew's clone. The prompt forbids downgrading or pinning the package back, deleting or skipping tests, and weakening assertions. Code checks only part of that: after each attempt a guard in `app/src/pipeline.ts` throws the change away if the package was rolled back (it is no longer at the new version) or if files were deleted, and the tests must pass again. Skipping or weakening a test is forbidden by the prompt only; no code checks for it, so read Tirion's diff in the pull request. The crew itself never edits source code; it only bumps versions, runs checks, commits and opens pull requests.
 - **Tirion is the agents' model.** With `NIGHTSHIFT_MODEL=tirion`, the Omega agents get their text from headless Tirion (`app/src/tirion-model.ts`: ask mode, every tool denied, in an empty temp folder). The run uses whatever model Tirion is signed in to, so it needs no model API key.
 - **Tirion reads SonarQube through the SonarQube MCP Server.** `tirion-settings.toml` registers a `sonarqube` MCP server for this workspace, and `scripts/sonarqube-mcp.sh` starts Sonar's `sonarsource/sonarqube-mcp` image read-only in Docker. In a Tirion session this lets Tirion list open issues, read the rules and check its fixes.
 
@@ -60,7 +60,11 @@ The crew is built to be killed at any moment:
 - `runs/.active-run` holds the id of the unfinished run. Starting the crew again picks that run up instead of starting a new one. If the last shift died without stopping cleanly, it logs a crash.
 - An unfinished upgrade logs, for example, "resuming at step 3 of 6". Finished steps replay from the journal and are not run again.
 
-To try it: start `npm run night`, press Ctrl+C or kill the process (`kill -9` works too), then run `npm run night` again.
+To try it, start `npm run night`, then:
+
+- press Ctrl+C: the crew logs a clean stop (`stopped by SIGINT`) and exits; `npm run night` resumes the run the same way;
+- or fake a crash: `kill -9` the node process that runs `src/main.ts` (not `npm`, which would leave it running), then run `npm run night` again; the restart logs a crash;
+- or use the supervisor's drill (below).
 
 The supervisor (`scripts/night.sh`) has a drill. With `NIGHTSHIFT_PULL_PLUG_AFTER_MINUTES=<n>`, it sends SIGKILL to the crew's whole process group (the crew and every Tirion it started) once, after n minutes, then restarts it. The drill is written to the run's logs, so the report can tell it apart from a real crash.
 
@@ -68,14 +72,16 @@ The supervisor (`scripts/night.sh`) has a drill. With `NIGHTSHIFT_PULL_PLUG_AFTE
 
 `runs/<run>/morning-report.md` is rebuilt after every round and written in full at the end of the shift. It contains:
 
-- an opening written by the Reporter agent;
-- what needs you this morning (pull requests to approve, packages given up, rejected fixes);
-- the night in numbers (rounds, upgrades merged or waiting, Tirion runs and fixes, gates passed and failed, crashes survived);
-- a table of every upgrade: tests, Tirion, SonarQube gate, outcome, pull request;
-- what broke and which files Tirion changed;
-- the night hour by hour, crashes and restarts, what went wrong, and packages left for another night.
+- a one-line headline built from the log, not by a model ("20 PRs open (19 green, 1 gate not verified: #20), 1 upgrade given up (chalk), 1 drill and 1 real crash, all survived."), then an opening written by the Reporter agent;
+- **Needs you this morning**: problems first (pull requests whose gate failed or was not verified, marked "do not merge yet"; upgrades given up or failed; rejected fixes; packages that stopped on an error), then one line listing the pull requests with a green gate;
+- **What went wrong**: every problem in time order, repeats grouped ("×13 … (first 23:31, last 05:31)"), including SonarQube gates that failed and were then fixed by Tirion;
+- **The night in numbers**: upgrades by outcome, tests passed first time or only after Tirion, Tirion runs and fixes, gates passed, failed, fixed by Tirion or not verified, minutes of work (including waiting for SonarQube), real crashes, pull-the-plug drills and clean stops;
+- **Interruptions**: drills, real crashes and clean stops in time order, each with its downtime and the step the work resumed at, or "never resumed";
+- a table of every upgrade (tests, Tirion, SonarQube gate, outcome, pull request), and what broke, what SonarQube flagged and which files Tirion changed;
+- **The night, hour by hour**: incidents are always shown; on a long night routine rounds fold into one line and each hour says how many routine events it left out;
+- **Left for another night**: packages not reached, skipped, given up or stopped on an error.
 
-It is written from the event log (`events.jsonl`) only. What the log does not record is reported as "not run" or "not recorded". Runs and their reports are in [`runs/`](runs/).
+Times are in the machine's time zone, or `NIGHTSHIFT_REPORT_TZ` if set; the report names the zone once. A shift that never logged its end is reported up to its last event, marked "did not finish". The report is written from the event log (`events.jsonl`) only. What the log does not record is reported as "not run" or "not recorded". Runs and their reports are in [`runs/`](runs/).
 
 ## Run it
 
@@ -86,6 +92,7 @@ Prerequisites:
 - `gh` signed in to the GitHub account of the target repo, and SSH push access to it.
 - A SonarQube Cloud project for the target repo and a user token.
 - Docker, only for the SonarQube MCP Server.
+- On Linux, `systemd-inhibit`, which `scripts/night.sh` uses to keep the machine awake. Without it the supervisor warns and carries on, and the machine may sleep.
 
 Setup:
 
@@ -102,7 +109,7 @@ Commands, from `app/`:
 | `npm test` | Runs the crew's tests (fakes only: no network, GitHub or Tirion). |
 | `npm run night` | One shift in the foreground. |
 | `npm run night:supervised` (or `bash scripts/night.sh` from the repo root) | The unattended run: keeps the machine awake, restarts the crew after a crash (at most 20 times), optional pull-the-plug drill. |
-| `npm run report -- <runId>` | Rebuilds the morning report of a run from its logs. |
+| `npm run report -- <runId>` | Rebuilds the morning report of a run from its logs. The run id (a folder name in `runs/`) is required. |
 
 The most important settings (all of them, with comments, are in [`app/.env.example`](app/.env.example)):
 
@@ -120,8 +127,9 @@ The most important settings (all of them, with comments, are in [`app/.env.examp
 | `TIRION_TIMEOUT_MINUTES` | `20` | Time limit for one Tirion fix. |
 | `SONAR_TOKEN`, `SONAR_PROJECT_KEY` | empty | Needed to read the quality gate. |
 | `NIGHTSHIFT_PULL_PLUG_AFTER_MINUTES` | empty | Supervisor drill: kill the crew once after n minutes. |
+| `NIGHTSHIFT_REPORT_TZ` | the machine's zone | Time zone of the morning report's times, e.g. `Europe/Berlin`. |
 
-Safe defaults: publishing and auto-merge are off. With `NIGHTSHIFT_PUBLISH=0`, every upgrade stays on a local branch in the crew's clone (`.work/target`) and nothing leaves the machine. With publishing on and auto-merge off, pull requests wait for a human.
+Safe defaults: publishing and auto-merge are off. With `NIGHTSHIFT_PUBLISH=0`, every upgrade stays on a local branch in the crew's clone (`.work/target`) and no branch or pull request is pushed. (The crew still clones the target repo from GitHub, and sends prompts to the model Tirion is signed in to.) With publishing on and auto-merge off, pull requests wait for a human.
 
 ## The sample app
 
@@ -160,8 +168,11 @@ It also wrote these parts of the code directly:
 
 - `app/src/tirion-model.ts` and its test;
 - the Reporter's fix that keeps "tests passed" and "SonarQube gate" apart;
+- wiring the `tirion` model into `crew.ts` and `main.ts` (`crewFor`);
 - loading `app/.env` in `main.ts`;
 - `scripts/sonarqube-mcp.sh`.
+
+It also edited two sections of this README during review.
 
 Everything else in `app/src/`, `sample-app/` and `scripts/night.sh` was written by Tirion.
 
