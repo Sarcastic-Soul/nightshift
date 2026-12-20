@@ -1,0 +1,13 @@
+[mcp]
+
+[mcp.servers]
+
+[mcp.servers.sonarqube]
+enabled = true
+transport = "stdio"
+command = "sh"
+args = [
+    "scripts/sonarqube-mcp.sh",
+]
+startup_timeout_ms = 60000
+required = false

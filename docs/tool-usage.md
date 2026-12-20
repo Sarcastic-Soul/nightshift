@@ -98,6 +98,52 @@ minutes, and a heartbeat in the log every 15 minutes. The log goes to
 
 ## SonarQube Cloud
 
+### The project
+
+| | |
+|---|---|
+| Region | EU (sonarcloud.io) |
+| Organization | `sarcastic-soul` (Free plan; the repo is public) |
+| Project | `Sarcastic-Soul_nightshift`, connected 2026-12-20 through the SonarQube Cloud GitHub app (this repo only) |
+| Analysis | Automatic Analysis: every push to `main` and every pull request |
+| Quality gate | "Sonar way" (the default), not changed |
+| First analysis (2026-12-20) | 3,368 lines of code, 0 bugs, 0 vulnerabilities, 0 security hotspots, 2 code smells, 3.8% duplication. Gate not computed yet (normal for a first analysis; it is computed from the next push) |
+
+### SonarQube inside Tirion (SonarQube MCP Server)
+
+Tirion's built-in SonarQube checks (Vortex) need a paid add-on on top of a
+Team or Enterprise plan, so they are not available on the Free plan
+(`tirion vortex setup` answers "Vortex is not enabled for the organization").
+Instead, Tirion reads SonarQube through Sonar's own **SonarQube MCP Server**,
+run locally in Docker:
+
+- `tirion-settings.toml` (checked in): the `sonarqube` MCP server for this
+  workspace. Tirion only starts it after `/trust` in a Tirion session.
+- `scripts/sonarqube-mcp.sh`: starts `sonarsource/sonarqube-mcp` read-only
+  (`SONARQUBE_READ_ONLY=true`) for organization `sarcastic-soul` and project
+  `Sarcastic-Soul_nightshift`. The token comes from Tirion's protected store
+  (`tirion mcp secret set sonarqube --env SONARQUBE_TOKEN --local`) or from
+  `app/.env`; it is never in a checked-in file.
+- Checked 2026-12-20: server 1.34.0.5518, 18 tools (including
+  `search_sonar_issues_in_projects`, `get_project_quality_gate_status`,
+  `show_rule`, `analyze_code_snippet`), and it returned the 2 open issues below.
+
+With this, Tirion can look up open issues, read the rule behind each one,
+check a fix with `analyze_code_snippet`, and read the gate, all inside the
+coding session.
+
+### SonarQube issues found and fixed
+
+| Found | Issue | Rule | How it was found | Fixed in | Gate before → after |
+|---|---|---|---|---|---|
+| 2026-12-20 | `app/src/crew.ts:44`: object literal used as a default parameter (minor) | `typescript:S7737` | First SonarQube Cloud analysis; listed by Tirion through the SonarQube MCP Server | open | not computed → ? |
+| 2026-12-20 | `app/src/report.ts:89`: regular expression can backtrack (super-linear runtime) (major) | `typescript:S8786` | First SonarQube Cloud analysis; listed by Tirion through the SonarQube MCP Server | open | not computed → ? |
+
+Add a row for every issue fixed, including ones the crew sends to Tirion
+during a night run.
+
+### What the crew does with SonarQube
+
 What the code does (`app/src/sonar.ts`, `app/src/pipeline.ts`):
 
 - After a pull request is opened, the verifier waits for SonarQube's analysis
@@ -113,7 +159,7 @@ What the code does (`app/src/sonar.ts`, `app/src/pipeline.ts`):
 | Level | Requirement | Status |
 |---|---|---|
 | Good | Built with Tirion, runs on Omega | Done |
-| Better | Omega agents read SonarQube results and act on them | Built (verifier reads the gate and issues, sends them to Tirion); not yet run against SonarQube Cloud |
+| Better | Omega agents read SonarQube results and act on them | Built (verifier reads the gate and issues, sends them to Tirion). SonarQube Cloud is connected and the token is set; not yet run against a real pull request |
 | Best | Every code change goes through Tirion; nothing merges until SonarQube passes | Built in code; needs a real run with SonarQube connected to show it |
 
 ## Trust
@@ -140,14 +186,15 @@ The rules ask for these to be listed in the README.
 
 - **Claude Code** (2026-12-20): reviewed the idea against the rules, ran trial-2, wrote
   the `tirion` Omega model provider (`app/src/tirion-model.ts`) and its test,
-  fixed the Reporter's "untested" wording, and wrote this document.
+  fixed the Reporter's "untested" wording, made the crew load `app/.env`, set up
+  the SonarQube MCP Server for Tirion (`tirion-settings.toml`,
+  `scripts/sonarqube-mcp.sh`), and wrote this document.
 
 ## Not done yet
 
-- SonarQube Cloud project connected to the repo, with the event's quality gate
-  passing on `main`.
-- Tirion's SonarQube checks (Vortex) set up: `tirion vortex status` says it is
-  off for this folder.
+- The quality gate computed and passing on `main` (after the next push).
+- Tirion fixes the 2 open SonarQube issues using the SonarQube MCP Server
+  (record it for the video, then fill in the table above).
 - A bigger target than `sample-app/` (3 outdated packages), so the 6-hour log
   has real work all night.
 - The real 6+ hour run, saved in `runs/`.
@@ -160,6 +207,8 @@ The rules ask for these to be listed in the README.
 For the video and the submission form:
 
 - Tirion session screenshots and `tirion sessions show` output.
+- Tirion listing SonarQube issues through the MCP server, fixing them, and the
+  gate on SonarQube Cloud turning green after the push.
 - `runs/<run>/night.log` and `morning-report.md` from the 6-hour run.
 - The crash and the "resuming at step N of 6" line.
 - A pull request where Tirion fixed a breaking upgrade and the SonarQube gate passed.
