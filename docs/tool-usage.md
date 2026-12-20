@@ -234,6 +234,7 @@ real overnight run is committed in `runs/`, and is the last row below.
 | 2026-12-20 | `trial-3` (publishing on, 1 upgrade, against the grown 23-dependency sample app) | tirion (Claude plan) | First run end to end on GitHub. The Scout planned `escape-html` 1.0.2 → 1.0.3 (patch, lowest risk) and held the other 22 for later rounds. Tests passed; the Upgrader pushed the branch and opened pull request #1 with a description written by the agent; SonarQube Cloud analysed the PR in about 30 s, gate OK; the Verifier wrote its verdict ("ready to merge, with a manual merge required") as a PR comment and left it open (auto-merge off). Stopped with Ctrl+C after the round (exit 130, logged as a clean stop). PR #1 was then closed and its branch deleted, so the overnight run starts clean. |
 | 2026-12-20 | `drill-1` (5 min under `scripts/night.sh`, publishing off, echo model) | echo | Test of the supervisor's pull-the-plug drill with the real crew. 3 patch upgrades committed locally; after 1 min the supervisor sent SIGKILL to the crew's whole process group (exit 137), restarted it 20 s later, and the crew logged "the last shift died without stopping ... restarting from the journal", replayed the finished round (3 steps) and upgrades (6 steps each) from the Omega journal without redoing them, and ended the shift normally (exit 0). The morning report listed the drill as deliberate (🔌) and the restart separately. |
 | 2026-12-20 | `night-2026-12-20-08-26`, the real run (6.5 h under `scripts/night.sh`, publishing on, auto-merge off, drill at 140 min). Committed in `runs/night-2026-12-20-08-26/` | tirion (Claude plan) | 13:56 to 20:26 IST, 13 rounds of 2 upgrades. 24 pull requests opened (#4 to #27), all with passing tests and a passing SonarQube gate, all left open for a human. 16 upgrades passed as they were. 8 majors broke the tests and Tirion fixed each in 1 attempt, 19 to 71 s each, changing only `sample-app/src/` files: chalk 6, cron-parser 5.10.7 and 5.11.0, csv-stringify 6, date-fns 4, js-yaml 5, pretty-ms 10, zod 4. Every gate passed first time, so the "gate failed → Tirion" path did not run. The drill (SIGKILL to the crew's process group at 16:16) landed while the crew was waiting between rounds, not mid-step; the crew was back in 31 s, replayed round 5 and its two upgrades from the journal, and carried on (the restart moved the next round about 20 min later). No real crashes, no failed steps, exit 0, no processes left. Loose end the report points out itself: cron-parser 5.11.0 came out during the night, so the crew opened a second PR (#18) next to #14; #14 was closed by hand afterwards. |
+| 2026-12-20 | `video-plug` (filmed for the demo video, publishing off, 9 upgrades, browser terminal) | echo for the agents' text, real Tirion for the fix | 8 patch and minor upgrades passed; chalk 6 broke the tests and went to Tirion; `pkill -9 -f src/main.ts` in the middle of Tirion's fix; on restart the crew stopped the leftover Tirion, logged "resuming at step 4 of 6 (tirion-fix)", replayed the 8 finished upgrades, threw away the killed run's leftover edits, and Tirion fixed chalk in 1 attempt. The first take of this test found the bug fixed in `23b4174` (without the fix the crew gave up on chalk). Log kept locally in `.work/trial-runs/video-plug/`. |
 
 ## Other AI tools used
 
@@ -246,7 +247,12 @@ The rules ask for these to be listed in the README (it has the same list).
     git commits and pushes;
   - set up SonarQube Cloud with the user, and the SonarQube MCP Server for
     Tirion (`tirion-settings.toml` through `tirion mcp add`);
-  - cut the screen recordings into clips for the video;
+  - cut the screen recordings into clips for the video, and made the demo
+    video with a local pipeline: wrote the script, recorded the browser with
+    Playwright, narration by Kokoro text-to-speech, animation by Remotion. The
+    pull-the-plug part is a real `kill -9` of a real crew run (publishing off,
+    a stub model for the agents' text, real Tirion for the fix); its log is
+    kept locally in `.work/trial-runs/video-plug/`;
   - ran four read-only review agents before the night and turned their
     findings into Tirion prompts;
   - wrote `docs/tool-usage.md` and `docs/submission.md`.
@@ -269,10 +275,6 @@ README was written by Tirion.
 
 ## Not done yet
 
-- A live pull-the-plug in the middle of a step, recorded for the video. On
-  the real run the drill landed between rounds, so the night's log shows a
-  restart and journal replay but no "resuming at step N of 6". That line was
-  shown in the local `final-1` test (drill during `verify-gate` of PR #2).
 - The "SonarQube gate failed → Tirion fixes → gate passes" path on a real
   pull request. It is built and covered by tests with fakes, but every gate on
   the night passed first time.

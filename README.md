@@ -174,6 +174,8 @@ It also wrote these parts of the code directly:
 
 It also edited two sections of this README during review.
 
+The demo video was made by Claude Code with a local video pipeline: it wrote the script, drove the browser recording (Playwright), and built the video. The narrator's voice is Kokoro text-to-speech, and the animation is rendered with Remotion. The crew, the `kill -9` and Tirion's fixes shown in it are real runs.
+
 Everything else in `app/src/`, `sample-app/` and `scripts/night.sh` was written by Tirion.
 
 ## License

@@ -8,7 +8,7 @@ from and its status. Submissions close **Wed, Dec 23, 2026, 11:59 PM IST**.
 | Field | Required | What it needs | Source / plan | Status |
 |---|---|---|---|---|
 | Project title | yes | Name the project is listed under | **Night Shift** (suggested: "Night Shift: dependency upgrades that fix their own breakage") | draft below |
-| Demo video | yes | 3 min or less, YouTube or Loom, public or unlisted. Must show **Tirion building the project**, **the agents at work**, and **the pull-the-plug test** | Clips in `~/Videos/Screencasts/nightshift-clips/` (Tirion + SonarQube fix, gate passing). Still to film: agents at work (the run's `night.log`, a crew pull request with the verifier's comment), pull-the-plug (live, `kill -9` then restart and "resuming at step N of 6"; the night run also has a drill at 140 min) | partly filmed |
+| Demo video | yes | 3 min or less, YouTube or Loom, public or unlisted. Must show **Tirion building the project**, **the agents at work**, and **the pull-the-plug test** | Clips in `~/Videos/Screencasts/nightshift-clips/` (Tirion + SonarQube fix, gate passing). Still to film: agents at work (the run's `night.log`, a crew pull request with the verifier's comment), pull-the-plug (live, `kill -9` then restart and "resuming at step N of 6"; the night run also has a drill at 140 min) | made: `demo-video-pipeline/output/nightshift/upload/video.mp4` (2:24), still to upload |
 | GitHub repository | yes | Public, started during the hackathon. README explains what the agents do and how to run them, and lists AI tools used besides Tirion | https://github.com/Sarcastic-Soul/nightshift (public). README written by Tirion (`391b743`), Claude Code listed | done |
 | SonarQube Cloud project | yes | Gate passing on `main` | https://sonarcloud.io/project/overview?id=Sarcastic-Soul_nightshift (gate Passed on 2026-12-20) | done, keep it green |
 | Run log | yes | Link to the log in `runs/`. At least 6 hours unattended during the hackathon, with timestamps | https://github.com/Sarcastic-Soul/nightshift/blob/main/runs/night-2026-12-20-08-26/night.log (6.5 h, 13:56 to 20:26 IST on 2026-12-20; also `supervisor.log`) | done |
@@ -38,7 +38,7 @@ from and its status. Submissions close **Wed, Dec 23, 2026, 11:59 PM IST**.
 
 - [x] Real 6+ hour run done, log and morning report committed in `runs/` (`night-2026-12-20-08-26`)
 - [x] Pull-the-plug drill done on the real run (16:16 IST, between rounds; back in 1 min)
-- [ ] Pull-the-plug filmed live, mid-step, for the video
+- [x] Pull-the-plug filmed live, mid-step (during Tirion's fix), for the video
 - [x] README rewritten (what the agents do, how to run, license, other AI tools)
 - [x] Gate still passing on `main` after the last push (OK on 2026-12-20 at `135561b`, with `runs/` pushed; 0 open issues)
 - [ ] Video cut to 3 minutes or less, uploaded public or unlisted
