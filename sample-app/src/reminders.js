@@ -1,9 +1,8 @@
 "use strict";
 
 const ms = require("ms");
-// date-fns 2.x lets each function be required on its own; newer majors change this.
-const format = require("date-fns/format");
-const addMilliseconds = require("date-fns/addMilliseconds");
+// date-fns 3+ has no default exports; take the named functions from the package.
+const { format, addMilliseconds } = require("date-fns");
 
 /**
  * Builds a reminder from a human delay such as "2h" or "30m".
