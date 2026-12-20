@@ -40,7 +40,7 @@ from and its status. Submissions close **Wed, Dec 23, 2026, 11:59 PM IST**.
 - [x] Pull-the-plug drill done on the real run (16:16 IST, between rounds; back in 1 min)
 - [ ] Pull-the-plug filmed live, mid-step, for the video
 - [x] README rewritten (what the agents do, how to run, license, other AI tools)
-- [ ] Gate still passing on `main` after the last push (checked OK on 2026-12-20 at `83c49be`; check again after `runs/` is pushed)
+- [x] Gate still passing on `main` after the last push (OK on 2026-12-20 at `135561b`, with `runs/` pushed; 0 open issues)
 - [ ] Video cut to 3 minutes or less, uploaded public or unlisted
 - [ ] Answers written; "how far" answer matches what the run shows
 - [ ] Optional: X and LinkedIn posts live
