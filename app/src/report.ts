@@ -85,7 +85,7 @@ export function renderReport(facts: ReportFacts, opening: string): string {
   ];
   if (facts.upgrades.length === 0) lines.push("Nothing was upgraded tonight.");
   for (const u of facts.upgrades) {
-    lines.push(`- ${ICON[u.outcome]} **${u.name}** ${u.from} → ${u.to} (${u.bump}): ${describeOutcome(u)}`);
+    lines.push(`- ${ICON[u.outcome]} **${u.name}** ${u.from} → ${u.to} (${u.bump}): ${describeOutcome(u)}; ${testsText(u.testsPassed)}`);
     if (u.verdict) lines.push(`  - Verifier: ${u.verdict.replace(/\s*\n\s*/g, " ")}`);
   }
   lines.push("", "## Crashes and restarts", "");
@@ -112,6 +112,30 @@ export function fallbackOpening(facts: ReportFacts): string {
   if (failed > 0) parts.push(`${failed} could not be made to pass, details below.`);
   if (facts.crashes.length > 0) parts.push(`It crashed ${facts.crashes.length} time(s) and picked up where it left off.`);
   return parts.join(" ");
+}
+
+/**
+ * What the Reporter agent is told. Tests and the SonarQube gate are spelled out as separate checks,
+ * so "gate not run" is never read as "untested".
+ */
+export function reporterBrief(facts: ReportFacts): string {
+  const upgrades = facts.upgrades.map((u) => ({
+    package: `${u.name} ${u.from} → ${u.to} (${u.bump})`,
+    outcome: describeOutcome(u),
+    tests: testsText(u.testsPassed),
+    sonarQubeGate:
+      u.gate === "not run" ? "not run, because no pull request was opened (publishing was off or the upgrade was given up)" : u.gate,
+    tirionFixAttempts: u.tirionAttempts
+  }));
+  return [
+    "Facts about last night (JSON). Tests and the SonarQube quality gate are separate checks: an upgrade whose tests passed is tested, even if the gate did not run.",
+    JSON.stringify({ ...facts, upgrades })
+  ].join("\n");
+}
+
+function testsText(passed: boolean | undefined): string {
+  if (passed === undefined) return "tests: not recorded";
+  return passed ? "tests passed" : "tests failed";
 }
 
 function clock(iso: string): string {

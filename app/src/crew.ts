@@ -5,7 +5,9 @@ import {
   createProviderFromModel,
   type AgentSpec
 } from "@future-agi/omega-core";
+import { exec } from "./exec.js";
 import type { NightLog, Role } from "./log.js";
+import { TIRION_MODEL_ID, TirionModelProvider, type TirionModelOptions } from "./tirion-model.js";
 
 type CrewRole = Extract<Role, "scout" | "upgrader" | "verifier" | "reporter">;
 
@@ -17,7 +19,7 @@ const INSTRUCTIONS: Record<CrewRole, string> = {
   verifier:
     "You are the Verifier of a night-shift dependency crew. Given test and SonarQube results for an upgrade, answer with a one-paragraph verdict a reviewer can trust. Be strict: anything failing or unknown is not ready to merge.",
   reporter:
-    "You are the Reporter of a night-shift dependency crew. Write the opening of a morning report for a developer who just woke up: three to five friendly, honest sentences about what happened overnight, including anything that went wrong. Use only the facts given."
+    "You are the Reporter of a night-shift dependency crew. Write the opening of a morning report for a developer who just woke up: three to five friendly, honest sentences about what happened overnight, including anything that went wrong. Use only the facts given. Passing tests and the SonarQube gate are separate checks: never call an upgrade untested when its tests passed."
 };
 
 /** Something that can ask a crew member for words. The pipeline only needs this, so tests can fake it. */
@@ -38,10 +40,17 @@ export class OmegaCrew implements CrewVoice {
   constructor(
     private readonly modelSpec: string,
     private readonly log: NightLog,
-    private readonly runId: string
+    private readonly runId: string,
+    tirionModel: TirionModelOptions = { command: "tirion", timeoutMs: 5 * 60_000 }
   ) {
     const providers = new ProviderRegistry();
-    providers.register(modelSpec === "echo" ? new EchoModelProvider() : createProviderFromModel(modelSpec));
+    providers.register(
+      modelSpec === "echo"
+        ? new EchoModelProvider()
+        : modelSpec === TIRION_MODEL_ID
+          ? new TirionModelProvider(exec, tirionModel)
+          : createProviderFromModel(modelSpec)
+    );
     this.runtime = new OmegaRuntime({ providers });
     const spec = (role: CrewRole): AgentSpec => ({
       id: `night-shift-${role}`,

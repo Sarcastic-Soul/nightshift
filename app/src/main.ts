@@ -6,9 +6,17 @@ import { OmegaCrew, errorText } from "./crew.js";
 import { exec } from "./exec.js";
 import { NightLog, readEvents } from "./log.js";
 import { NightPipeline, TASK_ID } from "./pipeline.js";
-import { collectFacts, fallbackOpening, renderReport } from "./report.js";
+import { collectFacts, fallbackOpening, renderReport, reporterBrief } from "./report.js";
 import { SonarClient } from "./sonar.js";
 import { TirionWorker } from "./tirion.js";
+
+/** The crew's Omega agents. With NIGHTSHIFT_MODEL=tirion their text comes from headless Tirion. */
+function crewFor(config: NightConfig, log: NightLog, runId: string): OmegaCrew {
+  return new OmegaCrew(config.modelSpec, log, runId, {
+    command: config.tirionCommand,
+    timeoutMs: Math.min(config.tirionTimeoutMs, 5 * 60_000)
+  });
+}
 
 type RunState = { readonly runId: string; readonly startedAt: string; readonly deadline: string };
 
@@ -23,7 +31,7 @@ async function main(): Promise<void> {
   const releaseLock = takeLock(runDir);
   const state = startOrResume(config, runId, log);
 
-  const crew = new OmegaCrew(config.modelSpec, log, runId);
+  const crew = crewFor(config, log, runId);
   const journal = new FileOmegaDurableTaskJournalStore(join(runDir, "journal.jsonl"));
   const pipeline = new NightPipeline({
     config,
@@ -138,7 +146,7 @@ async function writeReport(config: NightConfig, runId: string, crew: OmegaCrew, 
   const runDir = join(config.runsDir, runId);
   const facts = collectFacts(runId, readEvents(join(runDir, "events.jsonl")), new Date());
   const fallback = fallbackOpening(facts);
-  const opening = final ? await crew.ask("reporter", `Facts about last night (JSON):\n${JSON.stringify(facts)}`, fallback) : `${fallback} _(The shift is still running; this report updates after every cycle.)_`;
+  const opening = final ? await crew.ask("reporter", reporterBrief(facts), fallback) : `${fallback} _(The shift is still running; this report updates after every cycle.)_`;
   const path = join(runDir, "morning-report.md");
   writeFileSync(path, renderReport(facts, opening));
   return path;
@@ -147,7 +155,7 @@ async function writeReport(config: NightConfig, runId: string, crew: OmegaCrew, 
 async function reportOnly(runId: string): Promise<void> {
   const config = loadConfig();
   const log = new NightLog(join(config.runsDir, runId), undefined, false);
-  const path = await writeReport(config, runId, new OmegaCrew(config.modelSpec, log, runId), true);
+  const path = await writeReport(config, runId, crewFor(config, log, runId), true);
   console.log(path);
 }
 

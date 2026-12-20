@@ -20,7 +20,7 @@ export interface NightConfig {
   /** The npm package inside the clone whose dependencies are watched. */
   readonly appSubdir: string;
   readonly runsDir: string;
-  /** Omega model spec: `echo` (no key, deterministic text) or `vendor:model`, e.g. `google:gemini-2.5-flash-lite`. */
+  /** Omega model spec: `echo` (no key, deterministic text), `tirion` (headless Tirion, e.g. on a Claude subscription, no key) or `vendor:model`, e.g. `nebius:<model id>`. */
   readonly modelSpec: string;
   /** Length of the shift. The hackathon needs 6+ hours. */
   readonly shiftHours: number;

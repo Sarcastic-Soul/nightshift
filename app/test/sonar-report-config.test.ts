@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loadConfig } from "../src/config.js";
 import type { NightEvent } from "../src/log.js";
-import { collectFacts, fallbackOpening, renderReport } from "../src/report.js";
+import { collectFacts, fallbackOpening, renderReport, reporterBrief } from "../src/report.js";
 import { SonarClient } from "../src/sonar.js";
 
 const sonarConfig = { host: "https://sonar.example", token: "t", projectKey: "me_nightshift", gateTimeoutMs: 1000, pollIntervalMs: 10 };
@@ -63,6 +63,16 @@ test("the morning report states crashes, outcomes and problems from the log", ()
   assert.match(report, /resuming at step 4 of 6/);
   assert.match(report, /giving up on left-pad/);
   assert.match(report, /zod: major upgrade/);
+});
+
+test("the Reporter is told tests passed even when the SonarQube gate did not run", () => {
+  const at = new Date(Date.UTC(2026, 11, 21, 22, 0)).toISOString();
+  const upgrade = { name: "chalk", from: "4.1.2", to: "6.0.1", bump: "major", dev: false, key: "chalk@6.0.1", gate: "not run", prUrl: null, tirionAttempts: 1, testsPassed: true, verdict: "publishing is off", outcome: "committed_locally" };
+  const facts = collectFacts("night-test", [{ at, role: "verifier", kind: "upgrade_result", message: "chalk", data: upgrade }], new Date(at));
+  const brief = reporterBrief(facts);
+  assert.match(brief, /"tests":"tests passed"/);
+  assert.match(brief, /"sonarQubeGate":"not run, because no pull request was opened/);
+  assert.match(renderReport(facts, "hi"), /chalk\*\* 4\.1\.2 → 6\.0\.1 \(major\): .*; tests passed/);
 });
 
 test("loadConfig defaults to a safe local run and rejects bad values", () => {

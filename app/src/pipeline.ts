@@ -67,6 +67,8 @@ export type UpgradeSummary = UpgradeCandidate & {
   readonly gate: string;
   readonly prUrl: string | null;
   readonly tirionAttempts: number;
+  /** Whether `npm test` passed on the upgrade (after any Tirion fix). Separate from the SonarQube gate. */
+  readonly testsPassed: boolean;
   readonly verdict: string;
 };
 
@@ -113,6 +115,7 @@ export class NightPipeline {
       gate: verify.gate,
       prUrl: pr.url,
       tirionAttempts: fix.attempts,
+      testsPassed: fix.passed,
       verdict: verify.verdict
     };
     this.deps.log.event("verifier", "upgrade_result", `${key}: ${describeOutcome(summary)}`, summary);
