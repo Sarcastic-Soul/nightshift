@@ -159,6 +159,9 @@ async function reportOnly(runId: string): Promise<void> {
   console.log(path);
 }
 
+// Settings such as SONAR_TOKEN live in app/.env (git-ignored). Variables already set in the shell win.
+if (existsSync(".env")) process.loadEnvFile(".env");
+
 const [command, argument] = process.argv.slice(2);
 const job = command === "report" && argument ? reportOnly(argument) : main();
 job.catch((error: unknown) => {
