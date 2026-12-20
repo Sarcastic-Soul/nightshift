@@ -1,6 +1,6 @@
 "use strict";
 
-const chalk = require("chalk");
+const { default: chalk } = require("chalk"); // chalk 6 is ESM-only; require() returns the namespace
 const { createReminder, sortByDue, timeLeft } = require("./reminders");
 const { formatDuration, countLabel } = require("./format");
 
