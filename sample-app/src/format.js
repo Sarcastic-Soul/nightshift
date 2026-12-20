@@ -1,6 +1,7 @@
 "use strict";
 
-const prettyMs = require("pretty-ms");
+// pretty-ms >= 8 is ESM-only; require(esm) returns the namespace, so take its default export.
+const { default: prettyMs } = require("pretty-ms");
 const humanizeDuration = require("humanize-duration");
 const pluralize = require("pluralize");
 const dayjs = require("dayjs");
