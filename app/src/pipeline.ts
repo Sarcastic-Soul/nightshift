@@ -1,22 +1,25 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   planOmegaDurableTaskRecovery,
+  replayOmegaDurableTaskEpoch,
   runOmegaDurableTaskEpoch,
   type JsonValue,
   type OmegaDurableTaskEpochReceipt,
+  type OmegaDurableTaskJournalRecord,
   type OmegaDurableTaskJournalStore,
   type OmegaDurableTaskStepDefinition,
   type OmegaDurableTaskStepHandlerContext
 } from "@future-agi/omega-core";
 import type { NightConfig } from "./config.js";
-import type { CrewVoice } from "./crew.js";
-import { mustExec, tail, type Exec } from "./exec.js";
+import { errorText, type CrewVoice } from "./crew.js";
+import { mustExec, realSleep, tail, withRetries, type Exec, type ExecResult, type Sleep } from "./exec.js";
 import type { NightLog, Role } from "./log.js";
 import type { GateResult, SonarClient } from "./sonar.js";
 import { sonarIssuesPrompt, testFailurePrompt, type TirionWorker } from "./tirion.js";
 import {
   branchName,
+  classifyBump,
   parseOutdated,
   planUpgrades,
   upgradeKey,
@@ -30,6 +33,18 @@ export const TASK_ID = "night-shift-deps";
 export const SCAN_STEPS = ["sync", "scan", "plan"] as const;
 export const UPGRADE_STEPS = ["prepare", "bump", "test", "tirion-fix", "open-pr", "verify-gate"] as const;
 
+const MINUTE = 60_000;
+/** A long step logs a sign of life at least this often, so a stall or a crash time is visible. */
+export const HEARTBEAT_MS = 15 * MINUTE;
+/** How long to wait before trying again when Tirion could not run at all (usage limit, auth, crash). */
+const TIRION_RETRY_WAITS_MS: readonly number[] = [15 * MINUTE, 30 * MINUTE];
+const GH_TIMEOUT_MS = 2 * MINUTE;
+const GIT_TIMEOUT_MS = 5 * MINUTE;
+const NPM_TIMEOUT_MS = 10 * MINUTE;
+/** Near the deadline, Tirion and the gate still get at least this long. */
+const MIN_TIRION_MS = 5 * MINUTE;
+const MIN_GATE_MS = 2 * MINUTE;
+
 export interface PipelineDeps {
   readonly config: NightConfig;
   readonly exec: Exec;
@@ -38,6 +53,11 @@ export interface PipelineDeps {
   readonly tirion: TirionWorker;
   readonly sonar: SonarClient;
   readonly journal: OmegaDurableTaskJournalStore;
+  /** When the shift ends (ms since the epoch). Waits and timeouts do not run past it. */
+  readonly deadline: number;
+  /** Injected so tests can run retries and waits on a fake clock. */
+  readonly sleep?: Sleep;
+  readonly now?: () => number;
 }
 
 export type TestResult = { readonly passed: boolean; readonly output: string };
@@ -53,12 +73,20 @@ export type PrResult = {
   readonly number: number | null;
   readonly url: string | null;
   readonly reason: string;
+  /** Set when an error, not a decision, kept the pull request from opening. */
+  readonly error?: string;
+  /** The commit pushed to the pull request's branch, and when, so the verifier waits for SonarQube to analyse it. */
+  readonly head?: string;
+  readonly pushedAt?: number;
 };
-export type Outcome = "merged" | "pr_waiting" | "committed_locally" | "gave_up";
+/** `failed`: an unexpected error stopped this upgrade; the reason is in the verdict. */
+export type Outcome = "merged" | "pr_waiting" | "committed_locally" | "gave_up" | "failed";
 export type VerifyResult = {
   readonly outcome: Outcome;
   readonly gate: string;
   readonly sonarFixAttempts: number;
+  /** Files Tirion changed to fix SonarQube issues (committed and pushed). */
+  readonly sonarChangedFiles: string[];
   readonly verdict: string;
 };
 export type UpgradeSummary = UpgradeCandidate & {
@@ -75,6 +103,8 @@ export type UpgradeSummary = UpgradeCandidate & {
   /** Files Tirion changed to make the tests pass (empty when it was not needed or did not succeed). */
   readonly changedFiles: string[];
   readonly sonarFixAttempts: number;
+  /** Files Tirion changed to fix SonarQube issues. */
+  readonly sonarChangedFiles: string[];
   readonly prNumber: number | null;
   /** Wall-clock minutes from the `prepare` step starting to the `verify-gate` step finishing. */
   readonly minutes: number;
@@ -82,12 +112,22 @@ export type UpgradeSummary = UpgradeCandidate & {
 
 type Handler = (ctx: OmegaDurableTaskStepHandlerContext) => Promise<unknown>;
 
+/** A Tirion run that happened (`changed`: whether it touched the work tree), or why Tirion could not run before the deadline. */
+type TirionRun = { readonly ran: true; readonly run: ExecResult; readonly changed: boolean } | { readonly ran: false; readonly reason: string };
+
+/** What the SonarQube fix loop did so far; kept when an error stops it. */
+type SonarProgress = { attempts: number; readonly files: string[] };
+
 /** The crew's work for one shift, as Omega durable-task epochs that survive a crash. */
 export class NightPipeline {
   private readonly appDir: string;
+  private readonly sleep: Sleep;
+  private readonly now: () => number;
 
   constructor(private readonly deps: PipelineDeps) {
     this.appDir = join(deps.config.workDir, deps.config.appSubdir);
+    this.sleep = deps.sleep ?? realSleep;
+    this.now = deps.now ?? Date.now;
   }
 
   /** Scout: sync the clone, find outdated packages and pick tonight's upgrades. Epoch `cycle-<n>`. */
@@ -98,57 +138,74 @@ export class NightPipeline {
       this.step("scan", async () => this.scan()),
       this.step("plan", async (ctx) => this.plan(ctx.priorResults.scan as unknown as OutdatedPackage[], epochId))
     ]);
-    return resultOf<UpgradePlan & { notes: string }>(receipt, "plan");
+    const failed = receipt.steps.find((s) => s.status === "failed");
+    if (failed) throw new Error(`${epochId} stopped at ${failed.stepId}: ${failed.error ?? receipt.summary}`);
+    return resultOf<UpgradePlan & { notes: string }>(receipt, "plan") ?? { selected: [], skipped: [] };
   }
 
-  /** Upgrader → Tirion → Verifier for one package. Epoch `upgrade-<name>@<version>`, six steps. */
+  /**
+   * Upgrader → Tirion → Verifier for one package. Epoch `upgrade-<name>@<version>`, six steps. A step
+   * that throws ends the upgrade with outcome `failed`; the epoch is never run again tonight.
+   */
   async upgrade(candidate: UpgradeCandidate): Promise<UpgradeSummary> {
     const key = upgradeKey(candidate);
     const prior = (ctx: OmegaDurableTaskStepHandlerContext) => ctx.priorResults as unknown as Record<string, never>;
     const epochId = `upgrade-${key}`;
-    const startedAt = Date.now();
-    const receipt = await this.runEpoch(epochId, "upgrader", [
-      this.step("prepare", async () => this.prepareBranch(candidate)),
-      this.step("bump", async () => this.bump(candidate)),
-      this.step("test", async () => this.runTests("upgrader", `tests after bumping ${key}`)),
-      this.step("tirion-fix", async (ctx) => this.fixWithTirion(candidate, prior(ctx).test as TestResult)),
-      this.step("open-pr", async (ctx) => this.openPullRequest(candidate, prior(ctx)["tirion-fix"] as FixResult)),
-      this.step("verify-gate", async (ctx) => this.verify(candidate, prior(ctx)["open-pr"] as PrResult))
-    ]);
-    const test = resultOf<TestResult>(receipt, "test");
-    const fix = resultOf<FixResult>(receipt, "tirion-fix");
-    const pr = resultOf<PrResult>(receipt, "open-pr");
-    const verify = resultOf<VerifyResult>(receipt, "verify-gate");
-    const summary: UpgradeSummary = {
-      ...candidate,
-      key,
-      outcome: verify.outcome,
-      gate: verify.gate,
-      prUrl: pr.url,
-      tirionAttempts: fix.attempts,
-      testsPassed: fix.passed,
-      verdict: verify.verdict,
-      failure: test.passed ? null : failureSummary(test.output),
-      changedFiles: fix.changedFiles,
-      sonarFixAttempts: verify.sonarFixAttempts,
-      prNumber: pr.number,
-      minutes: await this.minutesSpent(epochId, startedAt)
-    };
-    this.deps.log.event("verifier", "upgrade_result", `${key}: ${describeOutcome(summary)}`, summary);
+    const startedAt = this.now();
+    // The journal refuses to run a failed step again, so an epoch that failed before is only replayed and reported.
+    const failedBefore = (await this.deps.journal.list({ taskId: TASK_ID, epochId, status: "failed" })).length > 0;
+    const receipt = failedBefore
+      ? await replayOmegaDurableTaskEpoch({ taskId: TASK_ID, epochId, journal: this.deps.journal })
+      : await this.runEpoch(epochId, "upgrader", [
+          this.step("prepare", async () => this.prepareBranch(candidate)),
+          this.step("bump", async () => this.bump(candidate)),
+          this.step("test", async () => this.runTests("upgrader", `tests after bumping ${key}`)),
+          this.step("tirion-fix", async (ctx) => this.fixWithTirion(candidate, prior(ctx).test as TestResult)),
+          this.step("open-pr", async (ctx) => this.openPullRequest(candidate, prior(ctx)["tirion-fix"] as FixResult)),
+          this.step("verify-gate", async (ctx) => this.verify(candidate, prior(ctx)["open-pr"] as PrResult))
+        ]);
+    const failed = receipt.steps.find((s) => s.status === "failed");
+    if (failed && !failedBefore) {
+      this.deps.log.event("upgrader", "error", `${key} stopped at the ${failed.stepId} step; it is not tried again tonight: ${failed.error ?? "no error recorded"}`, {
+        key,
+        stepId: failed.stepId
+      });
+    }
+    const summary = summarize(candidate, receipt, await this.minutesSpent(epochId, startedAt));
+    this.reportResult(summary);
     return summary;
   }
 
-  /** Upgrades already finished in an earlier epoch, read back from the journal. */
+  /** Upgrades already finished or failed in an earlier epoch, read back from the journal. Never planned again tonight. */
   async handledUpgrades(): Promise<Set<string>> {
-    const records = await this.deps.journal.list({ taskId: TASK_ID, status: "succeeded" });
-    return new Set(
-      records
-        .filter((record) => record.stepId === "verify-gate" && record.epochId.startsWith("upgrade-"))
-        .map((record) => record.epochId.slice("upgrade-".length))
-    );
+    return this.upgradeKeys((record) => record.status === "failed" || (record.stepId === "verify-gate" && record.status === "succeeded"));
   }
 
   // ---------------------------------------------------------------- durable plumbing
+
+  private async upgradeKeys(match: (record: OmegaDurableTaskJournalRecord) => boolean): Promise<Set<string>> {
+    const records = await this.deps.journal.list({ taskId: TASK_ID });
+    return new Set(records.filter((r) => r.epochId.startsWith("upgrade-") && match(r)).map((r) => r.epochId.slice("upgrade-".length)));
+  }
+
+  /** Logs the one `upgrade_result` an upgrade gets; a replay of an upgrade that was already reported logs nothing. */
+  private reportResult(summary: UpgradeSummary): void {
+    const { log } = this.deps;
+    if (log.events().some((e) => e.kind === "upgrade_result" && e.data?.key === summary.key)) return;
+    log.event("verifier", "upgrade_result", `${summary.key}: ${describeOutcome(summary)}`, summary);
+  }
+
+  /** Backstop: every upgrade whose step failed gets its `upgrade_result`, even if the process died right after the failure. */
+  private async reportFailedUpgrades(outdated: readonly OutdatedPackage[]): Promise<void> {
+    for (const key of await this.upgradeKeys((record) => record.status === "failed")) {
+      const at = key.lastIndexOf("@");
+      const name = key.slice(0, at);
+      const to = key.slice(at + 1);
+      const known = outdated.find((p) => p.name === name);
+      const from = known?.current ?? "?";
+      await this.upgrade({ name, from, to, bump: classifyBump(from, to), dev: known?.dev ?? false });
+    }
+  }
 
   /**
    * Minutes from `prepare` starting to `verify-gate` finishing, read from the journal so an upgrade
@@ -159,7 +216,7 @@ export class NightPipeline {
     const started = records.find((r) => r.stepId === "prepare")?.createdAt;
     const finished = records.find((r) => r.stepId === "verify-gate" && r.status === "succeeded")?.updatedAt;
     const from = started ? Date.parse(started) : fallbackStart;
-    const to = finished ? Date.parse(finished) : Date.now();
+    const to = finished ? Date.parse(finished) : this.now();
     return Math.max(0, Math.round((to - from) / 6_000) / 10);
   }
 
@@ -183,7 +240,8 @@ export class NightPipeline {
     const done = recovery.completedStepIds.length;
     if (done === steps.length) {
       log.info(role, `${epochId}: already finished, replaying ${done} steps from the journal`);
-    } else if (done > 0 || recovery.startedStepIds.length > 0) {
+    } else if (recovery.failedStepIds.length === 0 && (done > 0 || recovery.startedStepIds.length > 0)) {
+      // Only a real crash leaves this: a step started and never finished, or finished steps and no failure.
       const next = recovery.nextStepId ?? recovery.startedStepIds[0] ?? "?";
       const position = expectedStepIds.indexOf(next) + 1;
       log.event(role, "resume", `${epochId}: resuming at step ${position} of ${steps.length} (${next}); ${done} finished steps replay from the journal`, {
@@ -194,7 +252,7 @@ export class NightPipeline {
         interrupted: recovery.startedStepIds
       });
     }
-    const receipt = await runOmegaDurableTaskEpoch({
+    return runOmegaDurableTaskEpoch({
       taskId: TASK_ID,
       epochId,
       steps,
@@ -202,21 +260,17 @@ export class NightPipeline {
       takeOverStepIds: recovery.startedStepIds,
       claimLeaseMs: 3 * 60 * 60 * 1000
     });
-    if (receipt.status !== "succeeded") {
-      const failed = receipt.steps.find((s) => s.status === "failed");
-      throw new Error(`${epochId} stopped at ${failed?.stepId ?? "?"}: ${failed?.error ?? receipt.summary}`);
-    }
-    return receipt;
   }
 
   // ---------------------------------------------------------------- scout
 
   private async sync(): Promise<{ commit: string }> {
     const { config, exec } = this.deps;
+    this.clearStaleGitLock("scout");
     const clone = await exec("git", ["rev-parse", "--is-inside-work-tree"], { cwd: config.workDir });
     if (clone.code !== 0) {
       this.deps.log.info("scout", `cloning ${config.repoUrl} into ${config.workDir}`);
-      await mustExec(exec, "git", ["clone", config.repoUrl, config.workDir], { cwd: join(config.workDir, "..") });
+      await this.network("git", ["clone", config.repoUrl, config.workDir], join(config.workDir, ".."), NPM_TIMEOUT_MS);
     } else {
       await this.trackConfiguredRepo();
     }
@@ -242,7 +296,7 @@ export class NightPipeline {
   }
 
   private async scan(): Promise<OutdatedPackage[]> {
-    const result = await this.deps.exec("npm", ["outdated", "--json"], { cwd: this.appDir, timeoutMs: 5 * 60_000 });
+    const result = await this.deps.exec("npm", ["outdated", "--json"], { cwd: this.appDir, timeoutMs: 5 * MINUTE });
     // npm outdated exits 1 when it finds something; only a missing or broken report is an error.
     if (result.code > 1 || (result.code === 1 && result.stdout.trim() === "")) {
       throw new Error(`npm outdated failed (exit ${result.code}): ${tail(result.stderr, 600)}`);
@@ -254,6 +308,7 @@ export class NightPipeline {
 
   private async plan(outdated: OutdatedPackage[], epochId: string): Promise<UpgradePlan & { notes: string }> {
     const { config, crew, log } = this.deps;
+    await this.reportFailedUpgrades(outdated);
     const plan = planUpgrades(outdated, {
       allowMajor: config.allowMajor,
       max: config.maxUpgradesPerCycle,
@@ -275,6 +330,7 @@ export class NightPipeline {
 
   private async prepareBranch(candidate: UpgradeCandidate): Promise<{ branch: string; base: string }> {
     const branch = branchName(candidate);
+    this.clearStaleGitLock("upgrader");
     await this.resetTo(`origin/${this.deps.config.baseBranch}`, ["checkout", "-B", branch]);
     const base = (await this.git(["rev-parse", "HEAD"])).stdout.trim();
     await this.npmInstallClean();
@@ -287,7 +343,7 @@ export class NightPipeline {
     const exact = current !== undefined && /^\d/.test(current);
     const args = ["install", `${candidate.name}@${candidate.to}`, exact ? "--save-exact" : "--save-prefix=^"];
     if (candidate.dev) args.push("--save-dev");
-    await mustExec(this.deps.exec, "npm", args, { cwd: this.appDir, timeoutMs: 10 * 60_000 });
+    await this.network("npm", args, this.appDir, NPM_TIMEOUT_MS);
     const spec = this.declaredSpec(candidate.name) ?? "?";
     this.deps.log.info("upgrader", `bumped ${candidate.name} ${candidate.from} → ${candidate.to} (package.json now says ${spec})`);
     return { spec };
@@ -297,25 +353,29 @@ export class NightPipeline {
     const result = await this.deps.exec("npm", ["test"], { cwd: this.appDir, timeoutMs: this.deps.config.testTimeoutMs });
     const passed = result.code === 0 && !result.timedOut;
     const output = tail(`${result.stdout}\n${result.stderr}`, 6000);
-    this.deps.log.event(role, "tests", `${label}: ${passed ? "passed" : result.timedOut ? "timed out" : `failed (exit ${result.code})`}`);
+    this.deps.log.event(role, "tests", `${label}: ${passed ? "passed" : testFailure(result)}`);
     return { passed, output };
   }
 
   private async fixWithTirion(candidate: UpgradeCandidate, test: TestResult): Promise<FixResult> {
     if (test.passed) return { needed: false, passed: true, attempts: 0, changedFiles: [], note: "tests passed without code changes" };
-    const { config, log, tirion } = this.deps;
-    log.event("upgrader", "handoff", `tests broke on ${upgradeKey(candidate)}; handing the fix to Tirion`);
+    const { config, log } = this.deps;
+    const key = upgradeKey(candidate);
+    log.event("upgrader", "handoff", `tests broke on ${key}; handing the fix to Tirion`, { key });
     let last = test;
     for (let attempt = 1; attempt <= config.maxTirionAttempts; attempt++) {
       const prompt = testFailurePrompt({ pkg: candidate.name, from: candidate.from, to: candidate.to, appSubdir: config.appSubdir, testOutput: last.output });
-      const run = await tirion.fix(config.workDir, prompt);
-      log.event("tirion", "tirion_run", `attempt ${attempt}/${config.maxTirionAttempts} for ${upgradeKey(candidate)}: ${tirionOutcome(run)}`, {
-        answer: tail(run.stdout, 1500),
-        stderr: tail(run.stderr, 1500)
-      });
+      const tirion = await this.runTirion(prompt, `attempt ${attempt}/${config.maxTirionAttempts} for ${key}`, key);
+      if (!tirion.ran) {
+        return { needed: true, passed: false, attempts: attempt - 1, changedFiles: [], note: `Tirion could not run: ${tirion.reason}` };
+      }
+      if (!tirion.changed) {
+        log.info("tirion", `Tirion changed nothing on attempt ${attempt} for ${key}; the tests are not run again`, { key });
+        continue;
+      }
       const guard = await this.guardTirionChange(candidate);
       if (guard) {
-        log.event("verifier", "rejected", `rejected Tirion's change: ${guard}`);
+        log.event("verifier", "rejected", `rejected Tirion's change: ${guard}`, { key });
         await this.resetTo("HEAD", []);
         await this.bump(candidate);
         continue;
@@ -329,6 +389,36 @@ export class NightPipeline {
     return { needed: true, passed: false, attempts: config.maxTirionAttempts, changedFiles: [], note: `tests still fail after ${config.maxTirionAttempts} Tirion attempt(s): ${failureSummary(last.output)}` };
   }
 
+  /**
+   * Runs Tirion once. When it exits non-zero without timing out and changed nothing, it could not run
+   * at all (usage or rate limit, auth, crash): that is no fix attempt. The step waits (15 min, then
+   * 30 min) and tries again, until the next wait would end past the shift's deadline.
+   */
+  private async runTirion(prompt: string, label: string, key: string): Promise<TirionRun> {
+    const { config, log, tirion } = this.deps;
+    for (let failures = 0; ; failures++) {
+      const before = await this.worktreeState();
+      const timeoutMs = this.timeLeft(config.tirionTimeoutMs, MIN_TIRION_MS);
+      const run = await this.beating(`Tirion is working on ${label}`, tirion.fix(config.workDir, prompt, timeoutMs));
+      log.event("tirion", "tirion_run", `${label}: ${tirionOutcome(run)}`, { key, answer: tail(run.stdout, 1500), stderr: tail(run.stderr, 1500) });
+      const changed = (await this.worktreeState()) !== before;
+      if (run.code === 0 || run.timedOut || changed) return { ran: true, run, changed };
+      const reason = tail(run.stderr || run.stdout, 600) || `exit ${run.code}`;
+      const wait = TIRION_RETRY_WAITS_MS[Math.min(failures, TIRION_RETRY_WAITS_MS.length - 1)] ?? 0;
+      const giveUp = this.now() + wait >= this.deps.deadline;
+      log.event(
+        "tirion",
+        "tirion_unavailable",
+        giveUp
+          ? `Tirion could not run for ${label}, and the shift ends before another try: ${reason}`
+          : `Tirion could not run for ${label}; trying again in ${wait / MINUTE} min: ${reason}`,
+        { key, exitCode: run.code, stderr: reason, retryInMinutes: giveUp ? null : wait / MINUTE }
+      );
+      if (giveUp) return { ran: false, reason };
+      await this.pause(wait, `Tirion could not run; ${label} is tried again at ${new Date(this.now() + wait).toISOString()}`);
+    }
+  }
+
   /** The crew only trusts a fix that keeps the upgrade and keeps every test. */
   private async guardTirionChange(candidate: UpgradeCandidate): Promise<string | undefined> {
     const spec = this.declaredSpec(candidate.name) ?? "";
@@ -339,29 +429,41 @@ export class NightPipeline {
   }
 
   private async openPullRequest(candidate: UpgradeCandidate, fix: FixResult): Promise<PrResult> {
-    const { config, crew, exec, log } = this.deps;
+    const { config, log } = this.deps;
     const key = upgradeKey(candidate);
     if (!fix.passed) {
-      log.event("upgrader", "gave_up", `giving up on ${key}: ${fix.note}`);
+      log.event("upgrader", "gave_up", `giving up on ${key}: ${fix.note}`, { key });
       return { opened: false, number: null, url: null, reason: fix.note };
     }
-    const branch = branchName(candidate);
-    const title = `chore(deps): bump ${candidate.name} from ${candidate.from} to ${candidate.to}`;
     if ((await this.git(["status", "--porcelain"])).stdout.trim() !== "") {
       await this.git(["add", "-A"]);
-      await this.git(["commit", "-m", title, "-m", `Night Shift: ${candidate.bump} upgrade. ${fix.note}.`]);
+      await this.git(["commit", "-m", prTitle(candidate), "-m", `Night Shift: ${candidate.bump} upgrade. ${fix.note}.`]);
     }
     if (!config.publish) {
-      log.info("upgrader", `committed ${key} on local branch ${branch}; publishing is off (NIGHTSHIFT_PUBLISH=0)`);
+      log.info("upgrader", `committed ${key} on local branch ${branchName(candidate)}; publishing is off (NIGHTSHIFT_PUBLISH=0)`);
       return { opened: false, number: null, url: null, reason: "publishing is off" };
     }
-    await this.git(["push", "--force-with-lease", "origin", `${branch}:${branch}`]);
-    const existing = await mustExec(exec, "gh", ["pr", "list", "--repo", config.githubRepo, "--head", branch, "--state", "open", "--json", "number,url"], { cwd: config.workDir });
+    try {
+      return await this.publish(candidate, fix);
+    } catch (error) {
+      const reason = `could not open a pull request: ${errorText(error)}`;
+      log.event("upgrader", "error", `${key}: ${reason}`, { key });
+      return { opened: false, number: null, url: null, reason, error: reason };
+    }
+  }
+
+  private async publish(candidate: UpgradeCandidate, fix: FixResult): Promise<PrResult> {
+    const { config, crew, log } = this.deps;
+    const key = upgradeKey(candidate);
+    const branch = branchName(candidate);
+    const pushed = await this.push(branch);
+    const existing = await this.gh(["pr", "list", "--repo", config.githubRepo, "--head", branch, "--state", "open", "--json", "number,url"]);
     const found = (JSON.parse(existing.stdout || "[]") as { number: number; url: string }[])[0];
     if (found) {
       log.info("upgrader", `pull request #${found.number} already open for ${key}: ${found.url}`);
-      return { opened: true, number: found.number, url: found.url, reason: "already open" };
+      return { opened: true, number: found.number, url: found.url, reason: "already open", ...pushed };
     }
+    const title = prTitle(candidate);
     const fallbackBody = [
       `Night Shift upgraded **${candidate.name}** from \`${candidate.from}\` to \`${candidate.to}\` (${candidate.bump}).`,
       "",
@@ -370,46 +472,37 @@ export class NightPipeline {
       "This pull request merges only after the tests and the SonarQube quality gate pass."
     ].join("\n");
     const body = await crew.ask("upgrader", `Upgrade: ${title}\nBump: ${candidate.bump}\nCode fix: ${fix.note}\nFiles changed by Tirion: ${fix.changedFiles.join(", ") || "none"}`, fallbackBody);
-    const created = await mustExec(exec, "gh", ["pr", "create", "--repo", config.githubRepo, "--base", config.baseBranch, "--head", branch, "--title", title, "--body", `${body}\n\n---\n_Opened by Night Shift (Omega agents, code fixes by Tirion)._`], { cwd: config.workDir });
+    const created = await this.gh(["pr", "create", "--repo", config.githubRepo, "--base", config.baseBranch, "--head", branch, "--title", title, "--body", `${body}\n\n---\n_Opened by Night Shift (Omega agents, code fixes by Tirion)._`]);
     const url = created.stdout.trim().split("\n").pop() ?? "";
     const number = Number(/\/pull\/(\d+)/.exec(url)?.[1] ?? Number.NaN);
     if (!Number.isInteger(number)) throw new Error(`gh pr create gave no pull request URL: ${tail(created.stdout, 300)}`);
-    log.event("upgrader", "pr_opened", `opened #${number} for ${key}: ${url}; handing it to the verifier`, { number, url });
-    return { opened: true, number, url, reason: "opened" };
+    log.event("upgrader", "pr_opened", `opened #${number} for ${key}: ${url}; handing it to the verifier`, { key, number, url });
+    return { opened: true, number, url, reason: "opened", ...pushed };
   }
 
   // ---------------------------------------------------------------- verifier
 
   private async verify(candidate: UpgradeCandidate, pr: PrResult): Promise<VerifyResult> {
-    const { config, crew, log, sonar } = this.deps;
-    const key = upgradeKey(candidate);
+    if (pr.error) return failedVerify(pr.error);
     if (!pr.opened || pr.number === null) {
       const outcome: Outcome = pr.reason === "publishing is off" ? "committed_locally" : "gave_up";
-      return { outcome, gate: "not run", sonarFixAttempts: 0, verdict: pr.reason };
+      return { outcome, gate: "not run", sonarFixAttempts: 0, sonarChangedFiles: [], verdict: pr.reason };
     }
-    let gate = await this.waitForGate(pr.number);
-    let sonarFixAttempts = 0;
-    while (gate.status === "ERROR" && sonarFixAttempts < config.maxTirionAttempts) {
-      sonarFixAttempts++;
-      const issues = await sonar.openIssues(pr.number);
-      log.event("verifier", "handoff", `SonarQube gate failed on #${pr.number} (${gate.failedConditions.join("; ") || "no conditions listed"}); handing ${issues.length} issues to Tirion`);
-      const run = await this.deps.tirion.fix(config.workDir, sonarIssuesPrompt({ pkg: candidate.name, to: candidate.to, appSubdir: config.appSubdir, issues, failedConditions: gate.failedConditions }));
-      log.event("tirion", "tirion_run", `SonarQube fix attempt ${sonarFixAttempts} for #${pr.number}: ${tirionOutcome(run)}`, {
-        answer: tail(run.stdout, 1500),
-        stderr: tail(run.stderr, 1500)
-      });
-      const tests = await this.runTests("verifier", `tests after the SonarQube fix on #${pr.number}`);
-      if (!tests.passed || (await this.guardTirionChange(candidate))) {
-        await this.resetTo("HEAD", []);
-        log.event("verifier", "rejected", `discarded the SonarQube fix for #${pr.number}: it broke the tests or the upgrade`);
-        break;
-      }
-      await this.git(["add", "-A"]);
-      await this.git(["commit", "-m", `fix: address SonarQube findings on ${key}`]);
-      await this.git(["push", "--force-with-lease", "origin", `HEAD:${branchName(candidate)}`]);
-      gate = await this.waitForGate(pr.number);
+    const progress: SonarProgress = { attempts: 0, files: [] };
+    try {
+      return await this.verifyPullRequest(candidate, { ...pr, number: pr.number }, progress);
+    } catch (error) {
+      const verdict = `verifying #${pr.number} stopped on an error: ${errorText(error)}`;
+      this.deps.log.event("verifier", "error", `${upgradeKey(candidate)}: ${verdict}`, { key: upgradeKey(candidate) });
+      return failedVerify(verdict, progress);
     }
+  }
 
+  private async verifyPullRequest(candidate: UpgradeCandidate, pr: PrResult & { number: number }, progress: SonarProgress): Promise<VerifyResult> {
+    const { config, crew, log } = this.deps;
+    const key = upgradeKey(candidate);
+    const first = await this.gateFor(pr.number, pr.head, pr.pushedAt);
+    const gate = await this.sonarFixLoop(candidate, pr.number, first, progress);
     const mergeable = gate.status === "OK";
     const fallback = mergeable
       ? `Tests pass and the SonarQube quality gate passed on #${pr.number}. ${config.autoMerge ? "Merging." : "Ready for a human to approve."}`
@@ -417,41 +510,122 @@ export class NightPipeline {
     const verdict = await crew.ask("verifier", `Upgrade ${key}, pull request #${pr.number}.\nTests: passed.\nSonarQube gate: ${gate.status} — ${gate.detail}. ${gate.failedConditions.join("; ")}\nAuto-merge enabled: ${config.autoMerge}`, fallback);
     let outcome: Outcome = "pr_waiting";
     if (mergeable && config.autoMerge) {
-      await mustExec(this.deps.exec, "gh", ["pr", "merge", String(pr.number), "--repo", config.githubRepo, "--squash", "--delete-branch"], { cwd: config.workDir });
+      await this.gh(["pr", "merge", String(pr.number), "--repo", config.githubRepo, "--squash", "--delete-branch"]);
       outcome = "merged";
     } else {
-      await this.deps.exec("gh", ["pr", "comment", String(pr.number), "--repo", config.githubRepo, "--body", `**Night Shift verifier:** ${verdict}`], { cwd: config.workDir });
+      // A missing comment is no reason to fail the upgrade.
+      await this.gh(["pr", "comment", String(pr.number), "--repo", config.githubRepo, "--body", `**Night Shift verifier:** ${verdict}`]).catch((error: unknown) =>
+        log.info("verifier", `could not comment on #${pr.number}: ${errorText(error)}`, { key })
+      );
     }
-    log.event("verifier", "verdict", `#${pr.number} ${key}: gate ${gate.status}, ${outcome === "merged" ? "merged" : "left open"}. ${verdict}`);
-    return { outcome, gate: gate.status, sonarFixAttempts, verdict };
+    log.event("verifier", "verdict", `#${pr.number} ${key}: gate ${gate.status}, ${outcome === "merged" ? "merged" : "left open"}. ${verdict}`, { key });
+    return { outcome, gate: gate.status, sonarFixAttempts: progress.attempts, sonarChangedFiles: progress.files, verdict };
   }
 
-  private async waitForGate(pr: number): Promise<GateResult> {
-    let polls = 0;
-    const gate = await this.deps.sonar.waitForGate(pr, (result) => {
-      polls++;
-      if (polls === 1 || result.status !== "PENDING") this.deps.log.info("verifier", `SonarQube on #${pr}: ${result.status} (${result.detail})`);
-    });
+  /** While the gate fails, hands SonarQube's issues to Tirion, commits and pushes a fix that keeps the tests, and reads the gate again. */
+  private async sonarFixLoop(candidate: UpgradeCandidate, pr: number, first: GateResult, progress: SonarProgress): Promise<GateResult> {
+    const { config, log, sonar } = this.deps;
+    const key = upgradeKey(candidate);
+    let gate = first;
+    while (gate.status === "ERROR" && progress.attempts < config.maxTirionAttempts) {
+      const issues = await sonar.openIssues(pr);
+      log.event("verifier", "handoff", `SonarQube gate failed on #${pr} (${gate.failedConditions.join("; ") || "no conditions listed"}); handing ${issues.length} issues to Tirion`, { key });
+      const prompt = sonarIssuesPrompt({ pkg: candidate.name, to: candidate.to, appSubdir: config.appSubdir, issues, failedConditions: gate.failedConditions });
+      const tirion = await this.runTirion(prompt, `SonarQube fix attempt ${progress.attempts + 1} for #${pr}`, key);
+      if (!tirion.ran) return gate;
+      progress.attempts++;
+      if (!tirion.changed) {
+        log.info("verifier", `Tirion changed nothing for the SonarQube issues on #${pr}; stopping the SonarQube fixes`, { key });
+        return gate;
+      }
+      const files = await this.changedFiles();
+      const tests = await this.runTests("verifier", `tests after the SonarQube fix on #${pr}`);
+      if (!tests.passed || (await this.guardTirionChange(candidate))) {
+        await this.resetTo("HEAD", []);
+        log.event("verifier", "rejected", `discarded the SonarQube fix for #${pr}: it broke the tests or the upgrade`, { key });
+        return gate;
+      }
+      await this.git(["add", "-A"]);
+      await this.git(["commit", "-m", `fix: address SonarQube findings on ${key}`]);
+      const pushed = await this.push(branchName(candidate));
+      progress.files.push(...files.filter((file) => !progress.files.includes(file)));
+      gate = await this.gateFor(pr, pushed.head, pushed.pushedAt);
+    }
     return gate;
+  }
+
+  /**
+   * Reads the gate for the commit just pushed: first waits until SonarQube has analysed it, so an old
+   * ERROR is not read back. Both waits stop at the gate timeout or the shift's deadline.
+   */
+  private async gateFor(pr: number, head: string | undefined, pushedAt: number | undefined): Promise<GateResult> {
+    const { config, log, sonar } = this.deps;
+    const budget = this.timeLeft(config.sonar.gateTimeoutMs, MIN_GATE_MS);
+    if (head !== undefined) {
+      const analysed = await this.beating(`waiting for SonarQube to analyse #${pr}`, sonar.waitForAnalysis(pr, head, pushedAt ?? this.now(), budget));
+      if (!analysed) {
+        const detail = `SonarQube had not analysed ${head.slice(0, 8)} after ${Math.round(budget / MINUTE)} min`;
+        log.info("verifier", `SonarQube on #${pr}: ${detail}`);
+        return { status: "PENDING", detail, failedConditions: [] };
+      }
+    }
+    let polls = 0;
+    const onPoll = (result: GateResult): void => {
+      polls++;
+      if (polls === 1 || result.status !== "PENDING") log.info("verifier", `SonarQube on #${pr}: ${result.status} (${result.detail})`);
+    };
+    return this.beating(`waiting for the SonarQube gate on #${pr}`, sonar.waitForGate(pr, onPoll, budget));
   }
 
   // ---------------------------------------------------------------- helpers
 
   private git(args: readonly string[]) {
-    return mustExec(this.deps.exec, "git", args, { cwd: this.deps.config.workDir, timeoutMs: 5 * 60_000 });
+    return mustExec(this.deps.exec, "git", args, { cwd: this.deps.config.workDir, timeoutMs: GIT_TIMEOUT_MS });
+  }
+
+  private gh(args: readonly string[]): Promise<ExecResult> {
+    return this.network("gh", args, this.deps.config.workDir, GH_TIMEOUT_MS);
+  }
+
+  /** A command that talks to the network: up to 3 tries, 10 s and 30 s apart, before it counts as failed. */
+  private network(command: string, args: readonly string[], cwd: string, timeoutMs: number): Promise<ExecResult> {
+    const label = `${command} ${args.slice(0, 2).join(" ")}`;
+    return withRetries(() => mustExec(this.deps.exec, command, args, { cwd, timeoutMs }), {
+      sleep: this.sleep,
+      onRetry: (error, waitMs) =>
+        this.deps.log.event("shift", "retry", `${label} failed; trying again in ${waitMs / 1000} s: ${errorText(error)}`, {
+          command: label,
+          waitSeconds: waitMs / 1000,
+          error: tail(errorText(error), 600)
+        })
+    });
+  }
+
+  private async push(branch: string): Promise<{ head: string; pushedAt: number }> {
+    await this.network("git", ["push", "--force-with-lease", "origin", `HEAD:${branch}`], this.deps.config.workDir, GIT_TIMEOUT_MS);
+    const head = (await this.git(["rev-parse", "HEAD"])).stdout.trim();
+    return { head, pushedAt: this.now() };
   }
 
   /** The clone belongs to the crew, so it can be reset hard without touching anyone's work. */
   private async resetTo(ref: string, checkout: readonly string[]): Promise<void> {
-    if (ref.startsWith("origin/")) await this.git(["fetch", "--prune", "origin"]);
+    if (ref.startsWith("origin/")) await this.network("git", ["fetch", "--prune", "origin"], this.deps.config.workDir, GIT_TIMEOUT_MS);
     await this.git(["reset", "--hard"]);
     await this.git(["clean", "-fd"]);
     if (checkout.length > 0) await this.git([...checkout, ref]);
     else await this.git(["reset", "--hard", ref]);
   }
 
+  /** A git command killed mid-way leaves `index.lock`, and every later git command fails. The shift lock means no git runs now. */
+  private clearStaleGitLock(role: Role): void {
+    const lock = join(this.deps.config.workDir, ".git", "index.lock");
+    if (!existsSync(lock)) return;
+    rmSync(lock, { force: true });
+    this.deps.log.event(role, "git_lock_removed", `removed ${lock}, left behind by an interrupted git command`, { path: lock });
+  }
+
   private async npmInstallClean(): Promise<void> {
-    await mustExec(this.deps.exec, "npm", ["ci", "--no-audit", "--no-fund"], { cwd: this.appDir, timeoutMs: 10 * 60_000 });
+    await this.network("npm", ["ci", "--no-audit", "--no-fund"], this.appDir, NPM_TIMEOUT_MS);
   }
 
   private async changedFiles(): Promise<string[]> {
@@ -460,6 +634,39 @@ export class NightPipeline {
       .split("\n")
       .map((line) => line.slice(3).trim())
       .filter((file) => file !== "" && !file.endsWith("package.json") && !file.endsWith("package-lock.json"));
+  }
+
+  /** What the work tree looks like now, to tell whether Tirion changed anything. */
+  private async worktreeState(): Promise<string> {
+    const status = await this.git(["status", "--porcelain"]);
+    const diff = await this.git(["diff", "HEAD"]);
+    return `${status.stdout}\n${diff.stdout}`;
+  }
+
+  /** `capMs`, cut down to the time left before the shift's deadline, but never below `minMs`. */
+  private timeLeft(capMs: number, minMs: number): number {
+    return Math.min(capMs, Math.max(minMs, this.deps.deadline - this.now()));
+  }
+
+  /** Awaits long work, logging a `heartbeat` every 15 minutes so a stall or crash time is visible. */
+  private async beating<T>(what: string, work: Promise<T>): Promise<T> {
+    const timer = setInterval(() => this.deps.log.event("shift", "heartbeat", `on shift, still ${what}`), HEARTBEAT_MS);
+    timer.unref();
+    try {
+      return await work;
+    } finally {
+      clearInterval(timer);
+    }
+  }
+
+  /** Sleeps `ms` inside a step, logging a `heartbeat` every 15 minutes. */
+  private async pause(ms: number, what: string): Promise<void> {
+    for (let left = ms; left > 0; ) {
+      const chunk = Math.min(HEARTBEAT_MS, left);
+      await this.sleep(chunk);
+      left -= chunk;
+      if (left > 0) this.deps.log.event("shift", "heartbeat", `on shift, waiting: ${what}`);
+    }
   }
 
   private manifest(): PackageManifest {
@@ -472,10 +679,49 @@ export class NightPipeline {
   }
 }
 
-function resultOf<T>(receipt: OmegaDurableTaskEpochReceipt, stepId: string): T {
-  const step = receipt.steps.find((s) => s.stepId === stepId);
-  if (!step || step.status !== "succeeded") throw new Error(`${receipt.epochId}: step ${stepId} has no result`);
-  return step.result as unknown as T;
+function resultOf<T>(receipt: OmegaDurableTaskEpochReceipt, stepId: string): T | undefined {
+  const step = receipt.steps.find((s) => s.stepId === stepId && s.status === "succeeded");
+  return step?.result as unknown as T | undefined;
+}
+
+/** One upgrade's summary from its epoch receipt; a failed step makes the outcome `failed` with the step's error as the reason. */
+function summarize(candidate: UpgradeCandidate, receipt: OmegaDurableTaskEpochReceipt, minutes: number): UpgradeSummary {
+  const failed = receipt.steps.find((s) => s.status === "failed");
+  const test = resultOf<TestResult>(receipt, "test");
+  const fix = resultOf<FixResult>(receipt, "tirion-fix");
+  const pr = resultOf<PrResult>(receipt, "open-pr");
+  const verify = failed
+    ? failedVerify(`the ${failed.stepId} step failed: ${failed.error ?? "no error recorded"}`)
+    : (resultOf<VerifyResult>(receipt, "verify-gate") ?? failedVerify("the verify-gate step left no result"));
+  return {
+    ...candidate,
+    key: upgradeKey(candidate),
+    outcome: verify.outcome,
+    gate: verify.gate,
+    prUrl: pr?.url ?? null,
+    tirionAttempts: fix?.attempts ?? 0,
+    testsPassed: fix?.passed ?? false,
+    verdict: verify.verdict,
+    failure: test && !test.passed ? failureSummary(test.output) : null,
+    changedFiles: fix?.changedFiles ?? [],
+    sonarFixAttempts: verify.sonarFixAttempts,
+    // Journals written before this field existed have no list.
+    sonarChangedFiles: verify.sonarChangedFiles ?? [],
+    prNumber: pr?.number ?? null,
+    minutes
+  };
+}
+
+function failedVerify(verdict: string, progress: SonarProgress = { attempts: 0, files: [] }): VerifyResult {
+  return { outcome: "failed", gate: "not recorded", sonarFixAttempts: progress.attempts, sonarChangedFiles: progress.files, verdict };
+}
+
+function prTitle(candidate: UpgradeCandidate): string {
+  return `chore(deps): bump ${candidate.name} from ${candidate.from} to ${candidate.to}`;
+}
+
+function testFailure(result: ExecResult): string {
+  return result.timedOut ? "timed out" : `failed (exit ${result.code})`;
 }
 
 function tirionOutcome(run: { code: number; timedOut: boolean; stderr: string }): string {
@@ -501,7 +747,7 @@ function riskLine(candidate: UpgradeCandidate): string {
   return "patch version, bug fixes only, low risk";
 }
 
-export function describeOutcome(summary: Pick<UpgradeSummary, "outcome" | "gate" | "prUrl" | "tirionAttempts">): string {
+export function describeOutcome(summary: Pick<UpgradeSummary, "outcome" | "gate" | "prUrl" | "tirionAttempts" | "verdict">): string {
   const tirion = summary.tirionAttempts > 0 ? `, Tirion fixed code in ${summary.tirionAttempts} attempt(s)` : "";
   switch (summary.outcome) {
     case "merged":
@@ -511,6 +757,8 @@ export function describeOutcome(summary: Pick<UpgradeSummary, "outcome" | "gate"
     case "committed_locally":
       return `committed on a local branch, not published${tirion}`;
     case "gave_up":
-      return `gave up, tests could not be made to pass`;
+      return `gave up: ${summary.verdict}`;
+    case "failed":
+      return `stopped by an error: ${summary.verdict}`;
   }
 }

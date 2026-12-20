@@ -11,7 +11,8 @@ export class TirionWorker {
     private readonly run: Exec
   ) {}
 
-  async fix(cwd: string, task: string): Promise<ExecResult> {
+  /** `timeoutMs` lets the caller cut the run short near the end of the shift; never longer than the configured timeout. */
+  async fix(cwd: string, task: string, timeoutMs: number = this.config.tirionTimeoutMs): Promise<ExecResult> {
     const args = [
       "-C",
       cwd,
@@ -24,7 +25,7 @@ export class TirionWorker {
       "--prompt",
       task
     ];
-    return this.run(this.config.tirionCommand, args, { cwd, timeoutMs: this.config.tirionTimeoutMs });
+    return this.run(this.config.tirionCommand, args, { cwd, timeoutMs: Math.min(timeoutMs, this.config.tirionTimeoutMs) });
   }
 }
 

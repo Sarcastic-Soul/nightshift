@@ -3,9 +3,9 @@ import { join } from "node:path";
 import { FileOmegaDurableTaskJournalStore } from "@future-agi/omega-core";
 import { loadConfig, type NightConfig } from "./config.js";
 import { OmegaCrew, errorText } from "./crew.js";
-import { exec } from "./exec.js";
+import { exec, killRecordedGroups, killRunningChildren, recordChildrenIn } from "./exec.js";
 import { NightLog, readEvents } from "./log.js";
-import { NightPipeline, TASK_ID } from "./pipeline.js";
+import { HEARTBEAT_MS, NightPipeline, TASK_ID } from "./pipeline.js";
 import { collectFacts, fallbackOpening, renderReport, reporterBrief } from "./report.js";
 import { SonarClient } from "./sonar.js";
 import { TirionWorker } from "./tirion.js";
@@ -20,7 +20,6 @@ function crewFor(config: NightConfig, log: NightLog, runId: string): OmegaCrew {
 
 type RunState = { readonly runId: string; readonly startedAt: string; readonly deadline: string };
 
-const HEARTBEAT_MS = 15 * 60_000;
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -30,7 +29,9 @@ async function main(): Promise<void> {
   const log = new NightLog(runDir);
   const releaseLock = takeLock(runDir);
   const state = startOrResume(config, runId, log);
+  stopOrphans(runDir, log);
 
+  const deadline = Date.parse(state.deadline);
   const crew = crewFor(config, log, runId);
   const journal = new FileOmegaDurableTaskJournalStore(join(runDir, "journal.jsonl"));
   const pipeline = new NightPipeline({
@@ -40,18 +41,19 @@ async function main(): Promise<void> {
     crew,
     tirion: new TirionWorker(config, exec),
     sonar: new SonarClient(config.sonar),
-    journal
+    journal,
+    deadline
   });
 
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.on(signal, () => {
       log.event("shift", "stopped", `stopped by ${signal}; run \`npm run night\` again to resume ${runId}`);
+      killRunningChildren();
       releaseLock();
       process.exit(130);
     });
   }
 
-  const deadline = Date.parse(state.deadline);
   let cycle = await firstCycle(journal);
   while (Date.now() < deadline) {
     const cycleStart = Date.now();
@@ -62,7 +64,9 @@ async function main(): Promise<void> {
         try {
           await pipeline.upgrade(candidate);
         } catch (error) {
-          log.event("upgrader", "error", `${candidate.name}@${candidate.to} stopped on an error; it will be retried next cycle: ${errorText(error)}`);
+          // Step failures are already results; this is an error outside the steps (e.g. the journal).
+          const key = `${candidate.name}@${candidate.to}`;
+          log.event("upgrader", "error", `${key} stopped on an error outside its steps; a later cycle plans it again unless the journal marks it failed: ${errorText(error)}`, { key });
         }
       }
     } catch (error) {
@@ -101,6 +105,19 @@ function takeLock(runDir: string): () => void {
   return () => rmSync(lockPath, { force: true });
 }
 
+/**
+ * A crew killed by SIGKILL or a crash leaves its programs (Tirion, npm, git) running in their own process
+ * groups. Kill them before any step runs, so a resumed step never shares the clone with a leftover Tirion.
+ */
+function stopOrphans(runDir: string, log: NightLog): void {
+  const childrenFile = join(runDir, "children.pids");
+  const killed = killRecordedGroups(childrenFile);
+  if (killed.length > 0) {
+    log.event("shift", "orphans_killed", `stopped ${killed.length} leftover Tirion/npm process group(s) the last shift left running (${killed.join(", ")})`, { pgids: killed });
+  }
+  recordChildrenIn(childrenFile);
+}
+
 function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -131,7 +148,10 @@ function startOrResume(config: NightConfig, runId: string, log: NightLog): RunSt
 async function firstCycle(journal: FileOmegaDurableTaskJournalStore): Promise<number> {
   const records = await journal.list({ taskId: TASK_ID });
   const cycles = records.map((r) => /^cycle-(\d+)$/.exec(r.epochId)?.[1]).filter((n): n is string => n !== undefined).map(Number);
-  return cycles.length > 0 ? Math.max(...cycles) : 1;
+  if (cycles.length === 0) return 1;
+  const last = Math.max(...cycles);
+  // A cycle with a failed step cannot run again (the journal refuses it): start the next one.
+  return records.some((r) => r.epochId === `cycle-${last}` && r.status === "failed") ? last + 1 : last;
 }
 
 async function restUntil(until: number, log: NightLog, nextCycle: number): Promise<void> {
@@ -163,8 +183,13 @@ async function reportOnly(runId: string): Promise<void> {
 if (existsSync(".env")) process.loadEnvFile(".env");
 
 const [command, argument] = process.argv.slice(2);
-const job = command === "report" && argument ? reportOnly(argument) : main();
-job.catch((error: unknown) => {
-  console.error(`night shift stopped: ${errorText(error)}`);
+if (command === "report" && !argument) {
+  console.error("usage: npm run report -- <runId>   (the run ids are the folders in runs/)");
   process.exitCode = 1;
-});
+} else {
+  const job = command === "report" && argument ? reportOnly(argument) : main();
+  job.catch((error: unknown) => {
+    console.error(`night shift stopped: ${errorText(error)}`);
+    process.exitCode = 1;
+  });
+}

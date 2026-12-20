@@ -64,7 +64,7 @@ function fakeWorld(options: { hangOnFirstTest?: boolean; origin?: string } = {})
   const journal = new InMemoryOmegaDurableTaskJournalStore();
   const log = new NightLog(join(root, "runs", "test-run"), undefined, false);
   const pipeline = () =>
-    new NightPipeline({ config, exec, log, crew: quietCrew, tirion: new TirionWorker(config, exec), sonar: new SonarClient(config.sonar), journal });
+    new NightPipeline({ config, exec, log, crew: quietCrew, tirion: new TirionWorker(config, exec), sonar: new SonarClient(config.sonar), journal, deadline: Date.now() + 3_600_000 });
   return { calls, log, pipeline };
 }
 

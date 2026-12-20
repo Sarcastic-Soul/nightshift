@@ -3,11 +3,13 @@
 #
 # - Keeps the machine awake (systemd-inhibit) while it runs.
 # - Starts the crew (`npx tsx src/main.ts` in app/) in its own process group, so one signal reaches
-#   the crew and every Tirion it started, like a power cut.
+#   the crew and npx/tsx.
 # - Restarts it like a service manager: exit 0 or 130/143 (stopped) ends the night; anything else is
 #   restarted after 20 s, at most 20 times. A restart resumes the same run (runs/.active-run).
 # - Optional pull-the-plug drill: NIGHTSHIFT_PULL_PLUG_AFTER_MINUTES=<n> SIGKILLs the crew's process
 #   group once per run after n minutes, then lets the restart policy bring it back.
+# - The crew's programs run in process groups of their own, listed in runs/<runId>/children.pids;
+#   the drill and every crash restart SIGKILL those too, like a power cut.
 # - Logs every line, timestamped in UTC, to stdout and runs/<runId>/supervisor.log.
 #
 # Usage: bash scripts/night.sh   (or `npm run night:supervised` in app/)
@@ -110,6 +112,22 @@ start_crew() {
   log "crew started (pid $CREW_PID, process group $CREW_PID)"
 }
 
+# SIGKILLs every process group the crew listed in the active run's children.pids (Tirion, npm, git):
+# they run in their own groups, so killing the crew's group alone would leave them running.
+kill_recorded_children() {
+  resolve_run_log
+  [[ -n "$RUN_LOG" ]] || return 0
+  local file pgid
+  file="$(dirname "$RUN_LOG")/children.pids"
+  [[ -f "$file" ]] || return 0
+  while read -r pgid; do
+    [[ "$pgid" =~ ^[0-9]+$ ]] || continue
+    if kill -s KILL -- "-$pgid" 2>/dev/null; then
+      log "killed process group $pgid the crew left running"
+    fi
+  done <"$file"
+}
+
 drill_marker() {
   [[ -n "$RUN_LOG" ]] && printf '%s' "$(dirname "$RUN_LOG")/plug-drill.done"
 }
@@ -137,6 +155,7 @@ maybe_pull_plug() {
   log "drill: $message"
   record_drill "$message"
   kill -s KILL -- "-$CREW_PID" 2>/dev/null
+  kill_recorded_children
   DRILL_AT=0
 }
 
@@ -191,6 +210,8 @@ while true; do
       exit 130
       ;;
   esac
+  # A crash leaves the programs the crew started running; take them down before the restart (or giving up).
+  kill_recorded_children
   if ((restarts >= MAX_RESTARTS)); then
     log "crew exited with $CREW_STATUS and has already been restarted $MAX_RESTARTS times; giving up"
     exit 1
