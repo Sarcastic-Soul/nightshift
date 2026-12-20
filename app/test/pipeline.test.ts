@@ -8,7 +8,7 @@ import { loadConfig } from "../src/config.js";
 import type { CrewVoice } from "../src/crew.js";
 import type { Exec, ExecResult } from "../src/exec.js";
 import { NightLog } from "../src/log.js";
-import { NightPipeline } from "../src/pipeline.js";
+import { NightPipeline, failureSummary } from "../src/pipeline.js";
 import { SonarClient } from "../src/sonar.js";
 import { TirionWorker } from "../src/tirion.js";
 
@@ -101,6 +101,18 @@ test("after the plug is pulled mid-step, the restart resumes without redoing fin
   assert.equal(after.filter((c) => c === "npm test").length, 1, "the interrupted test step runs once more");
   const resume = world.log.events().find((e) => e.kind === "resume");
   assert.match(resume?.message ?? "", /resuming at step 3 of 6 \(test\)/);
+});
+
+test("failureSummary keeps the failing assertion and drops the stack", () => {
+  const output = [
+    "✔ createReminder works",
+    "✖ render lists reminders soonest first (1.2ms)",
+    "  TypeError: chalk.bold is not a function",
+    "      at render (src/index.js:9:20)",
+    "      at Test.runInAsyncScope (node:async_hooks:226:14)"
+  ].join("\n");
+  assert.equal(failureSummary(output), "✖ render lists reminders soonest first (1.2ms) | TypeError: chalk.bold is not a function");
+  assert.equal(failureSummary("weird output"), "weird output");
 });
 
 test("a finished upgrade is not repeated on a later cycle", async () => {

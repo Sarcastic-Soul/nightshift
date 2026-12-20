@@ -261,8 +261,9 @@ export class NightPipeline {
     for (let attempt = 1; attempt <= config.maxTirionAttempts; attempt++) {
       const prompt = testFailurePrompt({ pkg: candidate.name, from: candidate.from, to: candidate.to, appSubdir: config.appSubdir, testOutput: last.output });
       const run = await tirion.fix(config.workDir, prompt);
-      log.event("tirion", "tirion_run", `attempt ${attempt}/${config.maxTirionAttempts} for ${upgradeKey(candidate)}: exit ${run.code}${run.timedOut ? " (timed out)" : ""}`, {
-        answer: tail(run.stdout, 1500)
+      log.event("tirion", "tirion_run", `attempt ${attempt}/${config.maxTirionAttempts} for ${upgradeKey(candidate)}: ${tirionOutcome(run)}`, {
+        answer: tail(run.stdout, 1500),
+        stderr: tail(run.stderr, 1500)
       });
       const guard = await this.guardTirionChange(candidate);
       if (guard) {
@@ -277,7 +278,7 @@ export class NightPipeline {
         return { needed: true, passed: true, attempts: attempt, changedFiles, note: `Tirion fixed the code in ${attempt} attempt(s)` };
       }
     }
-    return { needed: true, passed: false, attempts: config.maxTirionAttempts, changedFiles: [], note: `tests still fail after ${config.maxTirionAttempts} Tirion attempts: ${tail(last.output, 600)}` };
+    return { needed: true, passed: false, attempts: config.maxTirionAttempts, changedFiles: [], note: `tests still fail after ${config.maxTirionAttempts} Tirion attempt(s): ${failureSummary(last.output)}` };
   }
 
   /** The crew only trusts a fix that keeps the upgrade and keeps every test. */
@@ -345,7 +346,10 @@ export class NightPipeline {
       const issues = await sonar.openIssues(pr.number);
       log.event("verifier", "handoff", `SonarQube gate failed on #${pr.number} (${gate.failedConditions.join("; ") || "no conditions listed"}); handing ${issues.length} issues to Tirion`);
       const run = await this.deps.tirion.fix(config.workDir, sonarIssuesPrompt({ pkg: candidate.name, to: candidate.to, appSubdir: config.appSubdir, issues, failedConditions: gate.failedConditions }));
-      log.event("tirion", "tirion_run", `SonarQube fix attempt ${sonarFixAttempts} for #${pr.number}: exit ${run.code}`, { answer: tail(run.stdout, 1500) });
+      log.event("tirion", "tirion_run", `SonarQube fix attempt ${sonarFixAttempts} for #${pr.number}: ${tirionOutcome(run)}`, {
+        answer: tail(run.stdout, 1500),
+        stderr: tail(run.stderr, 1500)
+      });
       const tests = await this.runTests("verifier", `tests after the SonarQube fix on #${pr.number}`);
       if (!tests.passed || (await this.guardTirionChange(candidate))) {
         await this.resetTo("HEAD", []);
@@ -424,6 +428,23 @@ function resultOf<T>(receipt: OmegaDurableTaskEpochReceipt, stepId: string): T {
   const step = receipt.steps.find((s) => s.stepId === stepId);
   if (!step || step.status !== "succeeded") throw new Error(`${receipt.epochId}: step ${stepId} has no result`);
   return step.result as unknown as T;
+}
+
+function tirionOutcome(run: { code: number; timedOut: boolean; stderr: string }): string {
+  if (run.timedOut) return "timed out";
+  if (run.code === 0) return "finished";
+  const reason = run.stderr.trim().split("\n").find((line) => line.trim() !== "") ?? "no error output";
+  return `failed (exit ${run.code}): ${reason.slice(0, 300)}`;
+}
+
+/** The lines of a test run that say what failed, not the stack trace around them. */
+export function failureSummary(output: string): string {
+  const telling = output
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => /^(not ok|✖)|Error\b|^(expected|actual)\b/i.test(line) && !line.startsWith("at "));
+  const unique = [...new Set(telling)].slice(0, 4).join(" | ");
+  return (unique || tail(output, 300)).slice(0, 500);
 }
 
 function riskLine(candidate: UpgradeCandidate): string {
