@@ -18,11 +18,18 @@ anything planned but not done goes under "Not done yet".
 
 ### Building the project with Tirion
 
-Tirion is the main coding tool. The crew (`app/src/`) and the sample app
-(`sample-app/`) were built in Tirion sessions.
+Tirion is the main coding tool. The crew (`app/src/`), the sample app
+(`sample-app/`), the overnight supervisor (`scripts/night.sh`) and the README
+were written in Tirion sessions. From the afternoon of 2026-12-20, Claude Code
+wrote each task as a prompt file and ran it through headless Tirion
+(`tirion -C <repo> --mode build --prompt "@<file>"`), then reviewed the diff
+and ran the checks before committing.
 
 | Date | Tirion session | Model | Mode | What it built |
 |---|---|---|---|---|
+| 2026-12-20 | `sess_98df54362117e279` | claude-opus-5-5 (Claude plan) | build, headless | Commit `391b743`: the root README (what the agents do, how to run them, other AI tools). The private hackathon notes moved to the git-ignored `docs/hackathon-notes.md`. 1 min 38 s, about $0.84. |
+| 2026-12-20 | `sess_353b75893c0434bf` | claude-opus-5-5 (Claude plan) | build, headless | Commit `18bad5b`: the crew made ready for the overnight run. The clone's `origin` follows `NIGHTSHIFT_REPO_URL`; richer per-upgrade facts; the morning report rewritten (needs you, numbers, upgrade table, what broke and how it was fixed, the night hour by hour); `scripts/night.sh` supervisor (keep awake, restarts, pull-the-plug drill, tested with a fake crew); unused `omega init` scaffold removed; full `app/.env.example`. `tsc` and 25 of 25 tests passed. 10 min, about $3.76. |
+| 2026-12-20 | `sess_dd61c1638f8f1658`, `sess_d7df223bed4d2a5a` | claude-opus-5-5 (Claude plan) | build, headless | Commit `c629116`: `sample-app/` grown into `remindme`, 8 modules and 23 old pinned dependencies, 60 tests, each dependency covered by a test that fails if its API changes. Checked with `analyze_code_snippet` through the SonarQube MCP Server (0 issues). The first session wrote the code but had no network for `npm install`; the second installed the packages (`--allow-network=registry.npmjs.org`) and ran the tests (60 of 60 on the first try). About $1.84 together. An earlier attempt, `sess_fbe84c876c5361e1`, stopped during `npm install` with no files changed. |
 | 2026-12-20 | `sess_089283fea62ebb95` | claude-opus-5-5 (Claude plan) | build | Commit `27ed95d`: fixed the 2 SonarQube issues found through the SonarQube MCP Server (see [SonarQube issues found and fixed](#sonarqube-issues-found-and-fixed)). 156 events, about $0.71 (Tirion's estimate). |
 | 2026-12-20 | `sess_c4a6122a486315c8` | claude-opus-5-5 (Claude plan, through Tirion's `claude-plan` provider) | build | Commits `d927794` (crew: scout, upgrader, Tirion worker, verifier, reporter, Omega durable pipeline, SonarQube client, tests, sample app) and `5ae08ba` (log why Tirion failed, short test-failure summaries). 984 events, 120 model calls, about $6.08 (Tirion's estimate). Ran `tsc --noEmit` and `npm test` itself to check its work. |
 
@@ -52,7 +59,8 @@ Tirion is not only the build tool. The crew calls it, headless, in two places:
 ## Omega
 
 Package: `@future-agi/omega-core` 1.5.0, running locally (no Omega Cloud).
-The project was started with `omega init`, which made the `app/` scaffold.
+The project was started with `omega init`. The scaffold files it made that
+the crew never used were removed on 2026-12-20 (commit `18bad5b`).
 
 ### Agents and roles (`app/src/crew.ts`)
 
@@ -97,6 +105,14 @@ redoing finished steps` in `app/test/pipeline.test.ts`.
 minutes, and a heartbeat in the log every 15 minutes. The log goes to
 `runs/<run>/night.log` (timestamped text) and `runs/<run>/events.jsonl`.
 
+For the real night the crew runs under `scripts/night.sh` (`npm run
+night:supervised`): it keeps the laptop awake with `systemd-inhibit`, restarts
+the crew after a crash (at most 20 times; each restart resumes the same run),
+and can kill the crew's whole process group once on purpose
+(`NIGHTSHIFT_PULL_PLUG_AFTER_MINUTES`) to prove the resume works. Its own log
+is `runs/<run>/supervisor.log`, and the drill is written to `events.jsonl` so
+the morning report shows it as a drill, not a real crash.
+
 ## SonarQube Cloud
 
 ### The project
@@ -139,6 +155,7 @@ coding session.
 |---|---|---|---|---|---|
 | 2026-12-20 | `app/src/crew.ts:44`: object literal used as a default parameter (minor) | `typescript:S7737` | First SonarQube Cloud analysis; listed by Tirion through the SonarQube MCP Server | `27ed95d` by Tirion: moved the default into a constant, `DEFAULT_TIRION_MODEL` | not computed → **Passed** |
 | 2026-12-20 | `app/src/report.ts:89`: regular expression can backtrack (super-linear runtime) (major) | `typescript:S8786` | First SonarQube Cloud analysis; listed by Tirion through the SonarQube MCP Server | `27ed95d` by Tirion: `/\s*\n\s*/g` → `/\s+/g` with a callback that only turns runs containing a newline into one space (same output, linear time) | not computed → **Passed** |
+| 2026-12-20 | `sample-app/test/index.test.js`: "Add some tests to this file or delete it" (blocker). The file's tests ran through a shared table helper, so SonarQube saw no `test()` call in it | `javascript:S2187` | Analysis of the push with the grown sample app (`391b743`); listed by Tirion through the SonarQube MCP Server | Tirion, session `sess_c2f7c569afceb951` (headless, 39 s): the two helper calls became `for` loops calling `test()` directly; same 4 cases, same names and assertions, 60 of 60 tests pass | Passed → Passed (the gate counts only new-code conditions, but the issue was fixed anyway) |
 
 How the fix went (Tirion session `sess_089283fea62ebb95`, 2026-12-20, recorded
 on screen): after `/trust trust` approved the `sonarqube` server, Tirion called
@@ -194,22 +211,37 @@ Why a team could leave it running:
 
 ## Other AI tools used
 
-The rules ask for these to be listed in the README.
+The rules ask for these to be listed in the README (it has the same list).
 
-- **Claude Code** (2026-12-20): reviewed the idea against the rules, ran trial-2, wrote
-  the `tirion` Omega model provider (`app/src/tirion-model.ts`) and its test,
-  fixed the Reporter's "untested" wording, made the crew load `app/.env`, set up
-  the SonarQube MCP Server for Tirion (`tirion-settings.toml`,
-  `scripts/sonarqube-mcp.sh`), and wrote this document.
+- **Claude Code** (Anthropic), 2026-12-20, for planning and review:
+  - reviewed the idea against the rules and the scorecard;
+  - wrote the prompts that Tirion ran headless, reviewed Tirion's diffs, ran
+    the checks (`tsc`, `npm test`, `bash -n`) and the trial runs, and made the
+    git commits and pushes;
+  - set up SonarQube Cloud with the user, and the SonarQube MCP Server for
+    Tirion (`tirion-settings.toml` through `tirion mcp add`);
+  - cut the screen recordings into clips for the video;
+  - wrote `docs/tool-usage.md` and `docs/submission.md`.
+- Code that Claude Code wrote directly, not through Tirion:
+  - `app/src/tirion-model.ts` and `app/test/tirion-model.test.ts` (the first
+    version; Tirion later added `--reasoning-effort low`);
+  - the Reporter fix that keeps "tests passed" and "SonarQube gate" apart
+    (`testsPassed` in `app/src/pipeline.ts`, `reporterBrief` and `testsText`
+    in `app/src/report.ts`, the Reporter instruction in `app/src/crew.ts`,
+    and their tests), commit `3d95934`;
+  - loading `app/.env` in `app/src/main.ts`, commit `e9a224c`;
+  - `scripts/sonarqube-mcp.sh`;
+  - in review, two edits to Tirion's README: the sample-app section (to match
+    the grown app) and the SonarQube project link.
+
+Everything else in `app/src/`, `sample-app/`, `scripts/night.sh` and the
+README was written by Tirion.
 
 ## Not done yet
 
-- A bigger target than `sample-app/` (3 outdated packages), so the 6-hour log
-  has real work all night.
-- The real 6+ hour run, saved in `runs/`.
-- Pull-the-plug test on the real run, recorded for the video.
-- Remove or use the unused Omega scaffold files (`omega.agent.json`,
-  `tools.ts`).
+- The real 6+ hour run, saved in `runs/` (planned for the night of
+  2026-12-20, with the pull-the-plug drill after 150 minutes).
+- A live pull-the-plug, recorded for the video.
 
 ## Evidence to show
 
