@@ -1,6 +1,6 @@
 "use strict";
 
-const parser = require("cron-parser");
+const { CronExpressionParser: parser } = require("cron-parser");
 
 /**
  * Lists the next `count` times a cron expression fires after `fromDate`.
@@ -14,7 +14,7 @@ function nextRuns(cronExpr, fromDate, count) {
   if (!Number.isInteger(count) || count < 0) {
     throw new RangeError("count must be a non-negative integer");
   }
-  const interval = parser.parseExpression(cronExpr, { currentDate: fromDate, tz: "UTC" });
+  const interval = parser.parse(cronExpr, { currentDate: fromDate, tz: "UTC" });
   const runs = [];
   for (let i = 0; i < count; i += 1) {
     runs.push(interval.next().toDate());
@@ -25,7 +25,7 @@ function nextRuns(cronExpr, fromDate, count) {
 /** True when cron-parser accepts the expression. */
 function isValidCron(cronExpr) {
   try {
-    parser.parseExpression(cronExpr);
+    parser.parse(cronExpr);
     return true;
   } catch {
     // cron-parser throws on anything it cannot parse.
