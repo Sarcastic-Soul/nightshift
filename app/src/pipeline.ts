@@ -361,6 +361,12 @@ export class NightPipeline {
     if (test.passed) return { needed: false, passed: true, attempts: 0, changedFiles: [], note: "tests passed without code changes" };
     const { config, log } = this.deps;
     const key = upgradeKey(candidate);
+    if ((await this.changedFiles()).length > 0) {
+      // Only an interrupted earlier run of this step leaves source edits behind: start again from the clean bump.
+      log.event("upgrader", "leftover_discarded", `threw away leftover edits from an interrupted Tirion run on ${key}`, { key });
+      await this.resetTo("HEAD", []);
+      await this.bump(candidate);
+    }
     log.event("upgrader", "handoff", `tests broke on ${key}; handing the fix to Tirion`, { key });
     let last = test;
     for (let attempt = 1; attempt <= config.maxTirionAttempts; attempt++) {

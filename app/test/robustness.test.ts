@@ -198,6 +198,42 @@ test("Tirion that cannot run is waited for and does not use up a fix attempt", a
   assert.equal(world.calls.filter((c) => c === "npm test").length, 2, "no test run after the run that did not happen");
 });
 
+test("a resumed tirion-fix step throws away the killed run's leftover edits and starts from the clean bump", async () => {
+  const world = fakeWorld({
+    override: (command, args, state) => {
+      if (command !== "git" || args[0] !== "status" || state.fixed) return undefined;
+      // The orphaned Tirion edited the source after the tests ran; nothing reset the tree since.
+      const tested = state.calls.indexOf("npm test");
+      const reset = state.calls.lastIndexOf("git reset --hard");
+      return tested >= 0 && reset < tested ? ok(" M sample-app/src/index.js\n") : undefined;
+    }
+  });
+  const summary = await world.pipeline.upgrade(dateFns);
+  assert.equal(summary.outcome, "committed_locally");
+  assert.equal(summary.tirionAttempts, 1);
+  const discarded = world.kinds("leftover_discarded");
+  assert.equal(discarded.length, 1);
+  assert.equal(discarded[0]?.role, "upgrader");
+  assert.equal(discarded[0]?.data?.key, "date-fns@4.1.0");
+  assert.match(discarded[0]?.message ?? "", /leftover edits from an interrupted Tirion run/);
+  const firstTest = world.calls.indexOf("npm test");
+  const reset = world.calls.indexOf("git reset --hard", firstTest);
+  const tirion = world.calls.findIndex((c) => c.startsWith("tirion "));
+  assert.ok(reset > firstTest && reset < tirion, "reset to HEAD before Tirion runs");
+  const bumps = world.calls.map((c, i) => (c.startsWith("npm install date-fns@4.1.0") ? i : -1)).filter((i) => i >= 0);
+  assert.equal(bumps.length, 2);
+  assert.ok((bumps[1] ?? -1) > reset && (bumps[1] ?? -1) < tirion, "the bump is redone before Tirion runs");
+});
+
+test("a first tirion-fix run on a clean tree neither resets nor bumps again", async () => {
+  const world = fakeWorld();
+  const summary = await world.pipeline.upgrade(dateFns);
+  assert.equal(summary.outcome, "committed_locally");
+  assert.equal(world.kinds("leftover_discarded").length, 0);
+  assert.equal(world.calls.filter((c) => c.startsWith("npm install date-fns@4.1.0")).length, 1);
+  assert.ok(!world.calls.slice(world.calls.indexOf("npm test")).includes("git reset --hard"));
+});
+
 test("when the shift ends before Tirion can run, the upgrade gives up saying so", async () => {
   const world = fakeWorld({
     deadlineMinutes: 20,
